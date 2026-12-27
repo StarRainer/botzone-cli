@@ -107,6 +107,7 @@ func newApp(client *bz.Client, in *os.File, out, stderr io.Writer) *app {
 	root.SetErr(stderr)
 	a := &app{root: root, client: client, input: in}
 	a.auth()
+	a.matches()
 	a.bot()
 	a.game()
 	return a
@@ -141,6 +142,9 @@ func (a *app) run(ctx context.Context, args []string) int {
 				hint += " Enter keys only at the terminal prompt."
 			} else if usage != "" {
 				hint = usage.Error()
+			}
+			if args[0] == "matches" {
+				_ = writeJSON(root.OutOrStdout(), bz.Object{"error": hint})
 			}
 			fmt.Fprintln(errOut, "botzone:", hint)
 			return 2
