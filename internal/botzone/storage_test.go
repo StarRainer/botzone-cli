@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 )
 
 type storeSite struct {
+	render                                  func(dir, page string) string
 	files                                   map[string][]byte
 	folders                                 map[string]bool
 	posts                                   int
@@ -56,6 +58,9 @@ func storageSite(t *testing.T) (*storeSite, *Client) {
 			}
 			if !site.truncated {
 				page += "</html>"
+			}
+			if site.render != nil {
+				page = site.render(dir, page)
 			}
 			return responseFor(200, page), nil
 		}
@@ -247,5 +252,96 @@ func TestStoragePathsAndStaleParent(t *testing.T) {
 	q.Apply = testAccount
 	if _, e := c.Storage(q); e == nil || site.posts > 0 {
 		t.Fatal("recreated disappeared parent")
+	}
+}
+
+func TestStorageRequiresVerifiedDestination(t *testing.T) {
+	local := filepath.Join(t.TempDir(), "input")
+	if e := os.WriteFile(local, []byte("payload"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	for _, q := range []StorageRequest{
+		{Action: "upload", Remote: "dir/new", Local: local},
+		{Action: "mkdir", Remote: "dir/new"},
+		{Action: "copy", Remote: "source", Target: "dir/new"},
+		{Action: "move", Remote: "source", Target: "dir/new"},
+		{Action: "rename", Remote: "dir/existing", Target: "new"},
+	} {
+		for _, scenario := range []string{"truncated-root", "missing-action", "extra-action", "duplicate-action", "truncated-recheck", "target-appeared"} {
+			t.Run(q.Action+"/"+scenario, func(t *testing.T) {
+				site, c := storageSite(t)
+				site.folders["dir"] = true
+				site.files["dir/existing"] = []byte("existing")
+				site.files["source"] = []byte("source")
+				request := q
+				if scenario != "truncated-root" {
+					if _, e := c.Storage(request); e != nil {
+						t.Fatal(e)
+					}
+					request.Apply = testAccount
+				}
+				reads := 0
+				site.render = func(dir, page string) string {
+					if dir == "" && scenario == "truncated-root" {
+						return strings.TrimSuffix(page, "</html>")
+					}
+					if dir != "dir" {
+						return page
+					}
+					reads++
+					switch scenario {
+					case "missing-action":
+						return strings.Replace(page, "Delete(this)", "Other(this)", 1)
+					case "extra-action":
+						return strings.Replace(page, "</html>", `<button onclick="Delete(this)" data-filename="/dir/new"></button></html>`, 1)
+					case "duplicate-action":
+						return strings.Replace(page, "</html>", `<button onclick="Delete(this)" data-filename="/dir/existing"></button></html>`, 1)
+					case "truncated-recheck":
+						if reads > 1 {
+							return strings.TrimSuffix(page, "</html>")
+						}
+					}
+					return page
+				}
+				if scenario == "target-appeared" {
+					site.files["dir/new"] = []byte("payload")
+				}
+				if _, e := c.Storage(request); e == nil || site.posts != 0 {
+					t.Fatalf("unsafe destination accepted: error=%v posts=%d", e, site.posts)
+				}
+			})
+		}
+	}
+}
+
+func TestStorageVerifyCommand(t *testing.T) {
+	for _, tc := range []struct {
+		local, remote string
+		want          []string
+	}{
+		{"input", "dest", []string{"botzone", "storage", "verify", "input", "dest"}},
+		{"-h", "dest", []string{"botzone", "storage", "verify", "--", "-h", "dest"}},
+		{"input", "--help", []string{"botzone", "storage", "verify", "--", "input", "--help"}},
+	} {
+		t.Run(tc.local+"/"+tc.remote, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			site, c := storageSite(t)
+			site.lost = true
+			if e := os.WriteFile(tc.local, []byte("payload"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			q := StorageRequest{Action: "upload", Local: tc.local, Remote: tc.remote}
+			if _, e := c.Storage(q); e != nil {
+				t.Fatal(e)
+			}
+			q.Apply = testAccount
+			_, e := c.Storage(q)
+			if ErrorCode(e) != "WRITE_UNKNOWN" || site.posts != 1 {
+				t.Fatal(e)
+			}
+			if got, _ := Report(e)["next_command"].([]string); !slices.Equal(got, tc.want) {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

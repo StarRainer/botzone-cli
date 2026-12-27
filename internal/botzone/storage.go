@@ -84,12 +84,17 @@ func (c *Client) directory(path string, strict bool) (directory, error) {
 	paths, deletable := map[string]bool{}, map[string]bool{}
 	var link, label string
 	complete := false
-	tokens(page, func(tag string, a attrs, s string) {
+	if err := tokens(page, func(tag string, a attrs, s string) {
 		if e != nil {
 			return
 		}
-		if strings.HasPrefix(a["onclick"], "Delete(") {
-			deletable[a["data-filename"]] = true
+		if strict && strings.HasPrefix(a["onclick"], "Delete(") {
+			name := a["data-filename"]
+			if deletable[name] {
+				e = Invalid("Duplicate management action for a storage entry.")
+				return
+			}
+			deletable[name] = true
 		}
 		switch tag {
 		case "input":
@@ -132,7 +137,9 @@ func (c *Client) directory(path string, strict bool) (directory, error) {
 				sizes[label] = n
 			}
 		}
-	})
+	}); err != nil {
+		return d, err
+	}
 	if e != nil {
 		return d, e
 	}
@@ -173,7 +180,7 @@ func (c *Client) fileBytes(remote string, limit int, download bool) ([]byte, err
 	return r.Body, nil
 }
 func (c *Client) directoryPlan(dir string) (directory, map[string]string, []string, error) {
-	root, e := c.directory("", false)
+	root, e := c.directory("", true)
 	if e != nil {
 		return root, nil, nil, e
 	}
@@ -188,7 +195,7 @@ func (c *Client) directoryPlan(dir string) (directory, map[string]string, []stri
 				missing = append(missing, child)
 				entries = nil
 			case "folder":
-				d, e := c.directory(child, false)
+				d, e := c.directory(child, true)
 				if e != nil {
 					return root, nil, nil, e
 				}
@@ -204,7 +211,7 @@ func (c *Client) directoryPlan(dir string) (directory, map[string]string, []stri
 func (c *Client) makeDirs(paths []string) error {
 	for _, path := range paths {
 		parent, name := splitRemote(path)
-		d, e := c.directory(parent, false)
+		d, e := c.directory(parent, true)
 		if e != nil {
 			return e
 		}
@@ -218,7 +225,7 @@ func (c *Client) makeDirs(paths []string) error {
 	return nil
 }
 func (c *Client) checkDestination(dir, name string, size int) error {
-	d, e := c.directory(dir, false)
+	d, e := c.directory(dir, true)
 	if e != nil {
 		return e
 	}
@@ -415,7 +422,7 @@ func (c *Client) Storage(q StorageRequest) (Object, error) {
 			if e = c.makeDirs(paths); e != nil {
 				return nil, e
 			}
-			if _, e = c.directory(q.Remote, false); e != nil {
+			if _, e = c.directory(q.Remote, true); e != nil {
 				return nil, e
 			}
 		}
@@ -586,7 +593,11 @@ func (c *Client) upload(q StorageRequest, uid, record string, p *preview) (Objec
 			if stage != "mkdir" {
 				details["uploaded"] = nil
 			}
-			details["next_command"] = []string{"botzone", "storage", "verify", q.Local, q.Remote}
+			cmd := []string{"botzone", "storage", "verify"}
+			if strings.HasPrefix(q.Local, "-") || strings.HasPrefix(q.Remote, "-") {
+				cmd = append(cmd, "--")
+			}
+			details["next_command"] = append(cmd, q.Local, q.Remote)
 			return nil, Uncertain("Upload or verification is unconfirmed. Check the directory and file digest. Do not resubmit.", details, ErrorInfo(e))
 		}
 		verification = "remote_sha256"
