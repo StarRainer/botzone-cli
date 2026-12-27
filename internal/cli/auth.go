@@ -3,18 +3,21 @@ package cli
 import (
 	"bufio"
 	"fmt"
-	bz "github.com/StarRainer/botzone-cli/internal/botzone"
-	"github.com/spf13/cobra"
-	"golang.org/x/term"
 	"os"
 	"strings"
+
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+
+	"github.com/StarRainer/botzone-cli/internal/auth"
+	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 )
 
 func (a *app) auth() {
 	g := group(a.root, "auth", "Manage the Botzone session on this machine")
-	a.command(g, "status", "Inspect local session settings offline", 0, 0, func(*cobra.Command, []string) (any, error) { return a.client.Status(false) })
-	a.command(g, "whoami", "Verify the signed-in account online", 0, 0, func(*cobra.Command, []string) (any, error) { return a.client.Identity() })
-	a.command(g, "logout", "Remove the saved local session", 0, 0, func(*cobra.Command, []string) (any, error) { return a.client.Status(true) })
+	a.command(g, "status", "Inspect local session settings offline", 0, 0, func(*cobra.Command, []string) (any, error) { return auth.Status(a.client, false) })
+	a.command(g, "whoami", "Verify the signed-in account online", 0, 0, func(*cobra.Command, []string) (any, error) { return auth.Identity(a.client) })
+	a.command(g, "logout", "Remove the saved local session", 0, 0, func(*cobra.Command, []string) (any, error) { return auth.Status(a.client, true) })
 	a.command(g, "login", "Sign in interactively and save a verified session", 0, 0, func(cmd *cobra.Command, _ []string) (any, error) {
 		if err := a.client.Persistent(); err != nil {
 			return nil, err
@@ -37,6 +40,6 @@ func (a *app) auth() {
 			return nil, bz.Invalid("Login canceled.")
 		}
 		defer clear(password)
-		return a.client.Login(strings.TrimSpace(email), string(password))
+		return auth.Login(a.client, strings.TrimSpace(email), string(password))
 	})
 }

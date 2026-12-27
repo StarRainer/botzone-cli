@@ -1,8 +1,9 @@
 package cli
 
 import (
-	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 	"github.com/spf13/cobra"
+
+	"github.com/StarRainer/botzone-cli/internal/ladder"
 )
 
 func (a *app) ladder() {
@@ -24,7 +25,7 @@ func (a *app) ladder() {
 				return nil, Usage("The last rank must be at least the first.")
 			}
 		}
-		return a.client.Board(args[0], start, end)
+		return ladder.Board(a.client, args[0], start, end)
 	})
 	for _, s := range []struct{ name, help string }{
 		{"history", "Show your Bot's recent ranked matches"}, {"status", "Show rank, score and ranked version"},
@@ -36,15 +37,15 @@ func (a *app) ladder() {
 			}
 			switch s.name {
 			case "history":
-				return a.client.History(args[0])
+				return ladder.History(a.client, args[0])
 			case "status":
-				return a.client.LadderStatus(args[0])
+				return ladder.Status(a.client, args[0])
 			}
 			w, e := writeOptions(cmd, "")
 			if e != nil {
 				return nil, e
 			}
-			return a.client.Membership(bz.LadderRequest{Action: s.name, BotID: args[0], AcceptScoreReset: enabled(cmd, "accept-score-reset"), WriteOptions: w})
+			return ladder.Membership(a.client, ladder.Request{Action: s.name, BotID: args[0], AcceptScoreReset: enabled(cmd, "accept-score-reset"), WriteOptions: w})
 		})
 		if s.name == "join" || s.name == "leave" {
 			writeFlags(cmd, true)

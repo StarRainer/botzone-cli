@@ -17,7 +17,9 @@ import (
 )
 
 const Site = "https://www.botzone.org.cn"
+
 const Wiki = "https://wiki.botzone.org.cn"
+
 const PageLimit = 12 << 20
 
 // A Client belongs to one invocation. It sends authenticated requests only
@@ -28,13 +30,13 @@ type Client struct {
 	Home   string
 	Cookie string
 	last   [2]time.Time
-	delay  time.Duration
-	wait   func(context.Context, time.Duration) error
+	Delay  time.Duration
+	Wait   func(context.Context, time.Duration) error
 }
 
 func NewClient(ctx context.Context) *Client {
-	c := &Client{Ctx: ctx, Home: stateRoot(), HTTP: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, delay: 500 * time.Millisecond}
-	c.wait = func(ctx context.Context, d time.Duration) error {
+	c := &Client{Ctx: ctx, Home: stateRoot(), HTTP: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, Delay: 500 * time.Millisecond}
+	c.Wait = func(ctx context.Context, d time.Duration) error {
 		t := time.NewTimer(d)
 		defer t.Stop()
 		select {
@@ -47,19 +49,20 @@ func NewClient(ctx context.Context) *Client {
 	return c
 }
 
-func (c *Client) sleep(d time.Duration) error {
-	return c.wait(c.Ctx, d)
+func (c *Client) Sleep(d time.Duration) error {
+	return c.Wait(c.Ctx, d)
 }
 
-type response struct {
+type Response struct {
 	Body   []byte
 	Header http.Header
 }
-type request struct {
-	origin, path, contentType string
-	private, login            bool
-	data                      []byte
-	limit                     int64
+
+type Request struct {
+	Origin, Path, ContentType string
+	Private, Login            bool
+	Data                      []byte
+	Limit                     int64
 }
 
 func RetryAfter(h http.Header) any {
@@ -72,6 +75,7 @@ func RetryAfter(h http.Header) any {
 	}
 	return nil
 }
+
 func RateLimited(h http.Header, phase string, status int) *Problem {
 	after := RetryAfter(h)
 	msg := fmt.Sprintf("Botzone rate limit reached (HTTP %d). Pause requests.", status)
@@ -80,6 +84,7 @@ func RateLimited(h http.Header, phase string, status int) *Problem {
 	}
 	return Issue("RATE_LIMITED", phase, msg, Object{"http_status": status, "retry_after": after})
 }
+
 func ReadBounded(r *http.Response, limit int64) ([]byte, error) {
 	defer r.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
@@ -102,17 +107,17 @@ func ReadBounded(r *http.Response, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-func (c *Client) exchange(q request) (response, error) {
-	var zero response
-	if q.origin == "" {
-		q.origin = Site
+func (c *Client) Exchange(q Request) (Response, error) {
+	var zero Response
+	if q.Origin == "" {
+		q.Origin = Site
 	}
-	if q.limit <= 0 {
-		q.limit = PageLimit
+	if q.Limit <= 0 {
+		q.Limit = PageLimit
 	}
-	write := q.data != nil
-	private := q.private || q.login
-	if !strings.HasPrefix(q.path, "/") || strings.HasPrefix(q.path, "//") || strings.ContainsAny(q.path, "#\\\n\r") || q.origin != Site && (q.origin != Wiki || private || write) || write && !private {
+	write := q.Data != nil
+	private := q.Private || q.Login
+	if !strings.HasPrefix(q.Path, "/") || strings.HasPrefix(q.Path, "//") || strings.ContainsAny(q.Path, "#\\\n\r") || q.Origin != Site && (q.Origin != Wiki || private || write) || write && !private {
 		return zero, Invalid("Invalid Botzone request path.")
 	}
 	method, phase := http.MethodGet, "read"
@@ -126,15 +131,15 @@ func (c *Client) exchange(q request) (response, error) {
 		method, phase = http.MethodPost, "submit"
 	}
 	var cookie string
-	if q.private {
+	if q.Private {
 		var err error
 		cookie, err = c.Credentials()
 		if err != nil {
 			return zero, err
 		}
 	}
-	if remaining := c.delay - time.Since(c.last[bucket]); remaining > 0 {
-		if err := c.sleep(remaining); err != nil {
+	if remaining := c.Delay - time.Since(c.last[bucket]); remaining > 0 {
+		if err := c.Sleep(remaining); err != nil {
 			return zero, err
 		}
 	}
@@ -144,7 +149,7 @@ func (c *Client) exchange(q request) (response, error) {
 			return zero, err
 		}
 		ctx, cancel := context.WithTimeout(c.Ctx, timeout)
-		req, err := http.NewRequestWithContext(ctx, method, q.origin+q.path, bytes.NewReader(q.data))
+		req, err := http.NewRequestWithContext(ctx, method, q.Origin+q.Path, bytes.NewReader(q.Data))
 		if err != nil {
 			cancel()
 			return zero, Invalid("Invalid Botzone request path.")
@@ -156,10 +161,10 @@ func (c *Client) exchange(q request) (response, error) {
 		}
 		if write {
 			req.GetBody = nil
-			if q.contentType == "" {
-				q.contentType = "application/x-www-form-urlencoded"
+			if q.ContentType == "" {
+				q.ContentType = "application/x-www-form-urlencoded"
 			}
-			req.Header.Set("Content-Type", q.contentType)
+			req.Header.Set("Content-Type", q.ContentType)
 			req.Header.Set("Origin", Site)
 			req.Header.Set("Referer", Site+"/")
 			req.Header.Set("X-Requested-With", "XMLHttpRequest")
@@ -169,10 +174,10 @@ func (c *Client) exchange(q request) (response, error) {
 		code, message, retry := "CONNECTION_FAILED", "Connection to Botzone failed or was interrupted", true
 		if err == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			var body []byte
-			body, err = ReadBounded(resp, q.limit)
+			body, err = ReadBounded(resp, q.Limit)
 			cancel()
 			if err == nil {
-				return response{body, resp.Header}, nil
+				return Response{body, resp.Header}, nil
 			}
 			if p, ok := err.(*Problem); ok {
 				if ErrorCode(p) == "RESPONSE_TOO_LARGE" {
@@ -194,9 +199,9 @@ func (c *Client) exchange(q request) (response, error) {
 				return zero, AuthRequired(phase)
 			}
 			info["http_status"] = status
-			if !private && q.origin == Site && status == http.StatusFound && len(resp.Header.Values("Location")) == 1 {
+			if !private && q.Origin == Site && status == http.StatusFound && len(resp.Header.Values("Location")) == 1 {
 				// Let the caller validate the destination. Never follow it automatically.
-				return response{Header: resp.Header}, Issue("HTTP_ERROR", phase, "Botzone HTTP 302", info, Object{"attempts": attempt})
+				return Response{Header: resp.Header}, Issue("HTTP_ERROR", phase, "Botzone HTTP 302", info, Object{"attempts": attempt})
 			}
 			retry = status == 408 || status == 502 || status == 503 || status == 504
 			if after := RetryAfter(resp.Header); after != nil {
@@ -217,24 +222,27 @@ func (c *Client) exchange(q request) (response, error) {
 		if !retry || attempt == 3 || c.Ctx.Err() != nil {
 			return zero, Issue(code, phase, message, info, Object{"attempts": attempt})
 		}
-		if err := c.sleep(time.Duration(attempt) * 500 * time.Millisecond); err != nil {
+		if err := c.Sleep(time.Duration(attempt) * 500 * time.Millisecond); err != nil {
 			return zero, err
 		}
 	}
 	return zero, InvalidResponse()
 }
-func (c *Client) get(path string, private bool) ([]byte, error) {
-	r, e := c.exchange(request{path: path, private: private})
+
+func (c *Client) Get(path string, private bool) ([]byte, error) {
+	r, e := c.Exchange(Request{Path: path, Private: private})
 	return r.Body, e
 }
-func (c *Client) page(path string, private bool) (string, error) {
-	b, e := c.get(path, private)
+
+func (c *Client) Page(path string, private bool) (string, error) {
+	b, e := c.Get(path, private)
 	if e != nil {
 		return "", e
 	}
-	return decodePage(b, private)
+	return DecodePage(b, private)
 }
-func decodePage(b []byte, private bool) (string, error) {
+
+func DecodePage(b []byte, private bool) (string, error) {
 	if !utf8.Valid(b) {
 		return "", Invalid("Could not parse the Botzone page.")
 	}
@@ -244,9 +252,12 @@ func decodePage(b []byte, private bool) (string, error) {
 	}
 	return html, nil
 }
-func (c *Client) public(path string) (string, error)  { return c.page(path, false) }
-func (c *Client) private(path string) (string, error) { return c.page(path, true) }
-func (c *Client) post(path string, data url.Values) ([]byte, error) {
-	resp, err := c.exchange(request{path: path, private: true, data: []byte(data.Encode())})
+
+func (c *Client) Public(path string) (string, error) { return c.Page(path, false) }
+
+func (c *Client) Private(path string) (string, error) { return c.Page(path, true) }
+
+func (c *Client) Post(path string, data url.Values) ([]byte, error) {
+	resp, err := c.Exchange(Request{Path: path, Private: true, Data: []byte(data.Encode())})
 	return resp.Body, err
 }

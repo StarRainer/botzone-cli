@@ -30,4 +30,4 @@ func ownerOnly(info os.FileInfo, dir bool) bool {
 func openPrivate(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 }
-func protect(data []byte, decrypt bool) ([]byte, error) { return data, nil }
+func Protect(data []byte, decrypt bool) ([]byte, error) { return data, nil }

@@ -1,8 +1,9 @@
 package cli
 
 import (
-	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 	"github.com/spf13/cobra"
+
+	opstate "github.com/StarRainer/botzone-cli/internal/state"
 )
 
 func writeFlags(cmd *cobra.Command, recoverable bool) {
@@ -11,8 +12,8 @@ func writeFlags(cmd *cobra.Command, recoverable bool) {
 		cmd.Flags().Bool("reconcile", false, "Check the pending result without resubmitting")
 	}
 }
-func writeOptions(cmd *cobra.Command, confirmation string) (bz.WriteOptions, error) {
-	w := bz.WriteOptions{Apply: value(cmd, "apply"), Reconcile: enabled(cmd, "reconcile"), Confirmation: confirmation}
+func writeOptions(cmd *cobra.Command, confirmation string) (opstate.WriteOptions, error) {
+	w := opstate.WriteOptions{Apply: value(cmd, "apply"), Reconcile: enabled(cmd, "reconcile"), Confirmation: confirmation}
 	if cmd.Flags().Changed("apply") {
 		if e := id(w.Apply); e != nil {
 			return w, e

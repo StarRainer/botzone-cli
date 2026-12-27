@@ -2,10 +2,13 @@ package cli
 
 import (
 	"fmt"
-	bz "github.com/StarRainer/botzone-cli/internal/botzone"
+	"runtime"
+
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
-	"runtime"
+
+	bz "github.com/StarRainer/botzone-cli/internal/botzone"
+	"github.com/StarRainer/botzone-cli/internal/localai"
 )
 
 func (a *app) promptKey(account string, save bool) (string, error) {
@@ -45,7 +48,7 @@ func (a *app) localAI() {
 		if locals != 1 {
 			return nil, Usage("List exactly one me and at least one Bot ID.")
 		}
-		return a.client.Play(args[0], args[1], args[2], args[3:], a.promptKey, cmd.ErrOrStderr())
+		return localai.Play(a.client, args[0], args[1], args[2], args[3:], a.promptKey, cmd.ErrOrStderr())
 	})
 	a.command(g, "key [ACCOUNT_ID | status | check | clear [ACCOUNT_ID]]", "Save with hidden input, inspect offline settings, check account and source, or clear one saved key", 0, 2, func(cmd *cobra.Command, args []string) (any, error) {
 		target := arg(args, 0)
@@ -54,19 +57,19 @@ func (a *app) localAI() {
 		}
 		switch target {
 		case "status":
-			return a.client.KeyStatus()
+			return localai.KeyStatus(a.client)
 		case "check":
-			return a.client.CheckKey()
+			return localai.CheckKey(a.client)
 		case "clear":
 			if len(args) == 2 && !bz.ValidID(args[1]) {
 				return nil, Usage("Invalid account.")
 			}
-			return a.client.ConfigureKey(arg(args, 1), true, a.promptKey)
+			return localai.ConfigureKey(a.client, arg(args, 1), true, a.promptKey)
 		default:
 			if len(args) == 1 && !bz.ValidID(target) {
 				return nil, Usage("Invalid account.")
 			}
-			return a.client.ConfigureKey(target, false, a.promptKey)
+			return localai.ConfigureKey(a.client, target, false, a.promptKey)
 		}
 	})
 }

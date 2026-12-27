@@ -11,9 +11,10 @@ import (
 	"strconv"
 	"strings"
 
-	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+
+	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 )
 
 type app struct {

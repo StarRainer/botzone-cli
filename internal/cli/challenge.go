@@ -1,14 +1,17 @@
 package cli
 
 import (
-	bz "github.com/StarRainer/botzone-cli/internal/botzone"
-	"github.com/spf13/cobra"
 	"slices"
+
+	"github.com/spf13/cobra"
+
+	bz "github.com/StarRainer/botzone-cli/internal/botzone"
+	"github.com/StarRainer/botzone-cli/internal/ladder"
 )
 
 func (a *app) challenge(g *cobra.Command) {
 	selectTarget := func(cmd *cobra.Command, args []string) (any, error) {
-		q := bz.LadderRequest{Action: cmd.Name(), BotID: arg(args, 0), Choice: arg(args, 1), Game: value(cmd, "game")}
+		q := ladder.Request{Action: cmd.Name(), BotID: arg(args, 0), Choice: arg(args, 1), Game: value(cmd, "game")}
 		if len(args) > 0 {
 			if e := id(q.BotID); e != nil {
 				return nil, e
@@ -21,7 +24,7 @@ func (a *app) challenge(g *cobra.Command) {
 			if cmd.Flags().Changed("game") && (q.BotID != "" || q.Game == "") {
 				return nil, Usage("Specify your Bot ID or --game GAME.")
 			}
-			return a.client.Opponents(q)
+			return ladder.Opponents(a.client, q)
 		}
 		w, e := writeOptions(cmd, "")
 		if e != nil {
@@ -37,7 +40,7 @@ func (a *app) challenge(g *cobra.Command) {
 				return nil, e
 			}
 		}
-		return a.client.Challenge(q)
+		return ladder.Challenge(a.client, q)
 	}
 	cmd := a.command(g, "opponents [BOT_ID] [TARGET]", "List eligible opponents and quota without starting a match", 0, 2, selectTarget)
 	flagOnce(cmd.Flags(), "game", "Choose a game with exactly one owned Bot")

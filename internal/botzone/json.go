@@ -12,13 +12,13 @@ import (
 
 // Keep the original number tokens in game data. A float64 cannot distinguish
 // adjacent large integers, including turn IDs and random seeds.
-func decodeGameJSON(raw string, dst any) bool {
+func DecodeGameJSON(raw string, dst any) bool {
 	d := json.NewDecoder(strings.NewReader(raw))
 	d.UseNumber()
 	return d.Decode(dst) == nil && d.Decode(new(any)) == io.EOF
 }
 
-func gameNumber(v any) (*big.Rat, bool) {
+func GameNumber(v any) (*big.Rat, bool) {
 	switch n := v.(type) {
 	case json.Number:
 		return new(big.Rat).SetString(n.String())
@@ -32,20 +32,20 @@ func gameNumber(v any) (*big.Rat, bool) {
 
 // Compare numeric values exactly while allowing different JSON spellings
 // of the same number (for example, 1 and 1.0).
-func equalGameJSON(a, b any) bool {
+func EqualGameJSON(a, b any) bool {
 	switch x := a.(type) {
 	case map[string]any:
 		y, ok := b.(map[string]any)
-		return ok && maps.EqualFunc(x, y, equalGameJSON)
+		return ok && maps.EqualFunc(x, y, EqualGameJSON)
 	case []any:
 		y, ok := b.([]any)
-		return ok && slices.EqualFunc(x, y, equalGameJSON)
+		return ok && slices.EqualFunc(x, y, EqualGameJSON)
 	case json.Number, int, float64:
 		if a == b {
 			return true
 		}
-		left, ok := gameNumber(a)
-		right, valid := gameNumber(b)
+		left, ok := GameNumber(a)
+		right, valid := GameNumber(b)
 		return ok && valid && left.Cmp(right) == 0
 	default:
 		return a == b

@@ -4,14 +4,16 @@ package botzone
 
 import (
 	"bytes"
-	"golang.org/x/sys/windows"
 	"os"
 	"strings"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 const sessionName = "botzone.dpapi"
+
 const KeySuffix = ".dpapi"
 
 func stateRoot() string {
@@ -21,15 +23,19 @@ func stateRoot() string {
 	}
 	return base + "\\CrystaSkills"
 }
+
 func Redirected() bool {
 	return strings.Contains(strings.ToLower(os.Getenv("LOCALAPPDATA")), "#!sandbox.")
 }
+
 func ownerOnly(info os.FileInfo, dir bool) bool {
 	attr, ok := info.Sys().(*syscall.Win32FileAttributeData)
 	return !ok || attr.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0
 }
+
 func openPrivate(path string) (*os.File, error) { return os.Open(path) }
-func protect(data []byte, decrypt bool) ([]byte, error) {
+
+func Protect(data []byte, decrypt bool) ([]byte, error) {
 	if len(data) == 0 {
 		return nil, Invalid("Empty protected data.")
 	}

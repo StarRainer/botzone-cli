@@ -1,6 +1,10 @@
 package cli
 
-import "github.com/spf13/cobra"
+import (
+	"github.com/spf13/cobra"
+
+	"github.com/StarRainer/botzone-cli/internal/profile"
+)
 
 func (a *app) profile() {
 	g := group(a.root, "profile", "View accounts and update your profile")
@@ -10,7 +14,7 @@ func (a *app) profile() {
 				return nil, e
 			}
 		}
-		return a.client.Profile(arg(args, 0))
+		return profile.Info(a.client, arg(args, 0))
 	})
 	edit := a.command(g, "edit nickname|avatar VALUE", "Preview a nickname or a square PNG/JPEG avatar", 2, 2, func(cmd *cobra.Command, args []string) (any, error) {
 		w, e := writeOptions(cmd, "")
@@ -20,7 +24,7 @@ func (a *app) profile() {
 		if args[0] != "nickname" && args[0] != "avatar" {
 			return nil, Usage("Choose nickname or avatar.")
 		}
-		return a.client.EditProfile(args[0], args[1], w.Apply)
+		return profile.Edit(a.client, args[0], args[1], w.Apply)
 	})
 	writeFlags(edit, false)
 }

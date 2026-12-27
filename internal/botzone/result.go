@@ -1,4 +1,4 @@
-// Package botzone implements the platform operations shared by the CLI commands.
+// Package botzone provides the shared HTTP client, session and wire format.
 package botzone
 
 import (
@@ -20,8 +20,11 @@ func (o Object) With(extra Object) Object {
 	}
 	return o
 }
+
 func (o Object) String(key string) string { s, _ := o[key].(string); return s }
-func (o Object) Map(key string) Object    { return AsObject(o[key]) }
+
+func (o Object) Map(key string) Object { return AsObject(o[key]) }
+
 func AsObject(x any) Object {
 	switch m := x.(type) {
 	case Object:
@@ -31,19 +34,19 @@ func AsObject(x any) Object {
 	}
 	return nil
 }
+
 func (o Object) Int(key string) int {
-	switch n := o[key].(type) {
-	case int:
-		return n
-	case float64:
-		if n == float64(int(n)) {
-			return int(n)
-		}
+	n, ok := Number(o[key])
+	if !ok {
+		return 0
 	}
-	return 0
+	return n
 }
+
 func (o Object) List(key string) []any { a, _ := o[key].([]any); return a }
-func (o Object) Clone() Object         { return Object{}.With(o) }
+
+func (o Object) Clone() Object { return Object{}.With(o) }
+
 func (o Object) Without(keys ...string) Object {
 	m := o.Clone()
 	for _, k := range keys {
@@ -51,6 +54,7 @@ func (o Object) Without(keys ...string) Object {
 	}
 	return m
 }
+
 func (o Object) Equal(other Object) bool {
 	a, e := json.Marshal(o)
 	b, f := json.Marshal(other)
@@ -60,7 +64,8 @@ func (o Object) Equal(other Object) bool {
 var idPattern = regexp.MustCompile("^[a-f0-9]{24}$")
 
 func ValidID(s string) bool { return idPattern.MatchString(s) }
-func Timestamp() string     { return time.Now().UTC().Format("2006-01-02T15:04:05-07:00") }
+
+func Timestamp() string { return time.Now().UTC().Format("2006-01-02T15:04:05-07:00") }
 
 // Problem carries only safe metadata. Never expose raw HTTP, OS or parser errors.
 type Problem struct {
@@ -69,6 +74,7 @@ type Problem struct {
 }
 
 func (p *Problem) Error() string { return p.Message }
+
 func Issue(code, phase, message string, details ...Object) *Problem {
 	p := &Problem{message, Object{"error_code": code, "phase": phase}}
 	for _, d := range details {
@@ -76,13 +82,17 @@ func Issue(code, phase, message string, details ...Object) *Problem {
 	}
 	return p
 }
+
 func Invalid(message string) *Problem { return Issue("VALIDATION_FAILED", "validate", message) }
+
 func InvalidResponse() *Problem {
 	return Issue("INVALID_RESPONSE", "read", "Invalid response or record format. Verify the target.")
 }
+
 func AuthRequired(phase string) *Problem {
 	return Issue("AUTH_REQUIRED", phase, "AUTH_REQUIRED: Run botzone auth login in a trusted terminal or configure a local session.", Object{"next_command": []string{"botzone", "auth", "login"}})
 }
+
 func Uncertain(message string, extra ...Object) *Problem {
 	p := Issue("WRITE_UNKNOWN", "submit", message, Object{"status": "pending"})
 	for _, d := range extra {
@@ -90,6 +100,7 @@ func Uncertain(message string, extra ...Object) *Problem {
 	}
 	return p
 }
+
 func ErrorCode(err error) string {
 	var p *Problem
 	if errors.As(err, &p) {
@@ -97,6 +108,7 @@ func ErrorCode(err error) string {
 	}
 	return ""
 }
+
 func ErrorInfo(err error) Object {
 	var p *Problem
 	// A plain validation failure after submission cannot establish delivery.
@@ -111,6 +123,7 @@ func ErrorInfo(err error) Object {
 	}
 	return o
 }
+
 func Report(err error) Object {
 	var p *Problem
 	if !errors.As(err, &p) {
@@ -118,6 +131,7 @@ func Report(err error) Object {
 	}
 	return Object{"ok": false, "message": p.Message}.With(p.Details)
 }
+
 func ParseObject(data []byte) (Object, error) {
 	var obj Object
 	if json.Unmarshal([]byte(strings.TrimPrefix(string(data), "\ufeff")), &obj) != nil || obj == nil {
@@ -125,6 +139,7 @@ func ParseObject(data []byte) (Object, error) {
 	}
 	return obj, nil
 }
+
 func OneID(ids map[string]bool) (string, error) {
 	if len(ids) == 1 {
 		for id := range ids {

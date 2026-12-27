@@ -3,9 +3,6 @@ package botzone
 import (
 	"errors"
 	"io"
-	"net/http"
-	"net/http/cookiejar"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,6 +18,7 @@ func (c *Client) Persistent() error {
 	}
 	return nil
 }
+
 func (c *Client) SessionFile() string { return filepath.Join(c.Home, sessionName) }
 
 func privateDir(path string, create bool) error {
@@ -38,7 +36,8 @@ func privateDir(path string, create bool) error {
 	}
 	return nil
 }
-func (c *Client) accountDirectory(scope, id string) (string, error) {
+
+func (c *Client) AccountDirectory(scope, id string) (string, error) {
 	if e := c.Persistent(); e != nil {
 		return "", e
 	}
@@ -56,13 +55,14 @@ func (c *Client) accountDirectory(scope, id string) (string, error) {
 }
 
 func SaveProtected(path string, raw []byte) error {
-	data, err := protect(raw, false)
+	data, err := Protect(raw, false)
 	if err != nil {
 		return err
 	}
-	return writeAtomic(path, data, true)
+	return WriteAtomic(path, data, true)
 }
-func writeAtomic(path string, data []byte, replace bool) error {
+
+func WriteAtomic(path string, data []byte, replace bool) error {
 	folder := filepath.Dir(path)
 	if replace {
 		if e := privateDir(folder, true); e != nil {
@@ -89,6 +89,7 @@ func writeAtomic(path string, data []byte, replace bool) error {
 	}
 	return os.Rename(tmp, path)
 }
+
 func ReadSecret(path string) ([]byte, error) {
 	if e := privateDir(filepath.Dir(path), false); e != nil {
 		return nil, e
@@ -119,8 +120,9 @@ func ReadSecret(path string) ([]byte, error) {
 	if len(data) > 65536 {
 		return nil, Invalid("The local credentials file is too large.")
 	}
-	return protect(data, true)
+	return Protect(data, true)
 }
+
 func RemoveFile(path string) error {
 	info, e := os.Lstat(path)
 	if errors.Is(e, os.ErrNotExist) {
@@ -134,37 +136,20 @@ func RemoveFile(path string) error {
 	}
 	return os.Remove(path)
 }
-func (c *Client) Status(logout bool) (Object, error) {
-	p := c.SessionFile()
-	if logout {
-		if e := c.Persistent(); e != nil {
-			return nil, e
-		}
-		if e := RemoveFile(p); e != nil {
-			return nil, e
-		}
-		c.Cookie = ""
-	}
-	f, e := os.Lstat(p)
-	_, external := os.LookupEnv("BOTZONE_COOKIE")
-	o := Object{"saved": c.Home != "" && e == nil && f.Mode().IsRegular(), "external": external, "authenticated": nil}
-	if !logout {
-		o["profile_redirected"] = Redirected()
-	}
-	return o, nil
-}
-func checkCookie(value string) (string, error) {
+
+func CheckCookie(value string) (string, error) {
 	if len(value) > 16384 || !strings.Contains(value, "=") || strings.IndexFunc(value, func(r rune) bool { return r < 32 || r > 126 }) >= 0 {
 		return "", AuthRequired("authenticate")
 	}
 	return value, nil
 }
+
 func (c *Client) Credentials() (string, error) {
 	if c.Cookie != "" {
-		return checkCookie(c.Cookie)
+		return CheckCookie(c.Cookie)
 	}
 	if s, ok := os.LookupEnv("BOTZONE_COOKIE"); ok {
-		return checkCookie(strings.TrimSpace(s))
+		return CheckCookie(strings.TrimSpace(s))
 	}
 	if err := c.Persistent(); err != nil {
 		return "", err
@@ -173,7 +158,7 @@ func (c *Client) Credentials() (string, error) {
 	if err != nil {
 		return "", AuthRequired("authenticate")
 	}
-	s, err := checkCookie(string(data))
+	s, err := CheckCookie(string(data))
 	if err == nil {
 		c.Cookie = s
 	}
@@ -181,10 +166,12 @@ func (c *Client) Credentials() (string, error) {
 }
 
 var loginForm = regexp.MustCompile("id=[\"']frmLogin[\"']")
+
 var gameList = regexp.MustCompile("id=[\"']games[\"']|botlistitem")
+
 var userLink = regexp.MustCompile("href=[\"']/user/([a-f0-9]{24})[\"']")
 
-func account(html string) (string, error) {
+func Account(html string) (string, error) {
 	if !gameList.MatchString(html) {
 		return "", AuthRequired("authenticate")
 	}
@@ -198,12 +185,13 @@ func account(html string) (string, error) {
 	}
 	return id, nil
 }
-func (c *Client) listing(expected string) (string, string, error) {
-	html, e := c.private("/mybots")
+
+func (c *Client) Listing(expected string) (string, string, error) {
+	html, e := c.Private("/mybots")
 	if e != nil {
 		return "", "", e
 	}
-	id, e := account(html)
+	id, e := Account(html)
 	if e != nil {
 		return "", "", e
 	}
@@ -211,53 +199,4 @@ func (c *Client) listing(expected string) (string, string, error) {
 		return "", "", Invalid("The signed-in account does not match the target.")
 	}
 	return html, id, nil
-}
-func (c *Client) Identity() (Object, error) {
-	_, id, e := c.listing("")
-	if e != nil {
-		return nil, e
-	}
-	return Object{"authenticated": true, "account_id": id}, nil
-}
-func (c *Client) Login(email, password string) (Object, error) {
-	if e := c.Persistent(); e != nil {
-		return nil, e
-	}
-	if _, external := os.LookupEnv("BOTZONE_COOKIE"); external {
-		return nil, Invalid("BOTZONE_COOKIE takes precedence. Unset it in this terminal before signing in.")
-	}
-	if email == "" || password == "" {
-		return nil, AuthRequired("authenticate")
-	}
-	form := url.Values{"email": {email}, "password": {password}}
-	r, err := c.exchange(request{path: "/login", data: []byte(form.Encode()), login: true})
-	if err != nil {
-		return nil, err
-	}
-	data, err := ParseObject(r.Body)
-	if err != nil || data["success"] != true && data.Int("success") != 1 {
-		return nil, AuthRequired("authenticate")
-	}
-	jar, _ := cookiejar.New(nil)
-	loginURL, _ := url.Parse(Site + "/login")
-	jar.SetCookies(loginURL, (&http.Response{Header: r.Header}).Cookies())
-	req, _ := http.NewRequest(http.MethodGet, Site+"/mybots", nil)
-	for _, cookie := range jar.Cookies(req.URL) {
-		req.AddCookie(cookie)
-	}
-	cookie, e := checkCookie(req.Header.Get("Cookie"))
-	if e != nil {
-		return nil, e
-	}
-	probe := *c
-	probe.Cookie = cookie
-	identity, e := probe.Identity()
-	if e != nil {
-		return nil, e
-	}
-	if e = SaveProtected(c.SessionFile(), []byte(cookie)); e != nil {
-		return nil, e
-	}
-	c.Cookie = cookie
-	return identity, nil
 }

@@ -1,8 +1,9 @@
 package cli
 
 import (
-	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 	"github.com/spf13/cobra"
+
+	botapi "github.com/StarRainer/botzone-cli/internal/bot"
 )
 
 func (a *app) changes(g *cobra.Command) {
@@ -21,7 +22,7 @@ func (a *app) changes(g *cobra.Command) {
 			if e != nil {
 				return nil, e
 			}
-			q := bz.BotRequest{Action: cmd.Name(), BotID: args[0], WriteOptions: w}
+			q := botapi.Request{Action: cmd.Name(), BotID: args[0], WriteOptions: w}
 			if q.Action == "edit" {
 				q.Field, q.Value = args[1], args[2]
 				switch q.Field {
@@ -30,7 +31,7 @@ func (a *app) changes(g *cobra.Command) {
 					return nil, Usage("Choose description, persistent, protocol or visibility.")
 				}
 			}
-			return a.client.ChangeBot(q)
+			return botapi.Change(a.client, q)
 		})
 		writeFlags(cmd, true)
 	}

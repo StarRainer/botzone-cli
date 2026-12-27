@@ -1,6 +1,10 @@
 package cli
 
-import "github.com/spf13/cobra"
+import (
+	"github.com/spf13/cobra"
+
+	"github.com/StarRainer/botzone-cli/internal/bot/query"
+)
 
 func (a *app) bot() {
 	g := group(a.root, "bot", "Manage Bots, versions, settings and source files")
@@ -12,7 +16,7 @@ func (a *app) bot() {
 				return nil, e
 			}
 		}
-		return a.client.Bots(arg(args, 0), value(cmd, "game"), value(cmd, "name"))
+		return query.List(a.client, arg(args, 0), value(cmd, "game"), value(cmd, "name"))
 	})
 	list.Flags().String("game", "", "Filter by game")
 	list.Flags().String("name", "", "Filter by Bot name")
@@ -30,13 +34,13 @@ func (a *app) bot() {
 			priv := enabled(cmd, "private")
 			switch cmd.Name() {
 			case "info", "versions":
-				return a.client.BotInfo(args[0], arg(args, 1), cmd.Name() == "versions")
+				return query.Info(a.client, args[0], arg(args, 1), cmd.Name() == "versions")
 			case "source":
-				return a.client.Source(args[0], args[1], "", arg(args, 2), priv)
+				return query.Source(a.client, args[0], args[1], "", arg(args, 2), priv)
 			case "diff":
-				return a.client.Source(args[0], args[1], args[2], arg(args, 3), priv)
+				return query.Source(a.client, args[0], args[1], args[2], arg(args, 3), priv)
 			default:
-				return a.client.Export(args[0], args[1], args[2:], priv)
+				return query.Export(a.client, args[0], args[1], args[2:], priv)
 			}
 		})
 		if spec.min >= 2 {

@@ -1,8 +1,9 @@
 package cli
 
 import (
-	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 	"github.com/spf13/cobra"
+
+	"github.com/StarRainer/botzone-cli/internal/storage"
 )
 
 func (a *app) storage() {
@@ -22,7 +23,7 @@ func (a *app) storage() {
 		{"delete REMOTE [CONFIRMATION]", "Delete a file or directory. Confirm nonempty directories separately.", 1, 2, true},
 	} {
 		c := a.command(g, s.use, s.help, s.min, s.max, func(cmd *cobra.Command, args []string) (any, error) {
-			q := bz.StorageRequest{Action: cmd.Name(), Remote: arg(args, 0)}
+			q := storage.Request{Action: cmd.Name(), Remote: arg(args, 0)}
 			var confirmation string
 			switch q.Action {
 			case "upload", "verify":
@@ -33,12 +34,12 @@ func (a *app) storage() {
 				confirmation = arg(args, 1)
 			case "copy", "move", "rename":
 				q.Target = args[1]
-				if e := bz.RemotePath(q.Target); e != nil {
+				if e := storage.RemotePath(q.Target); e != nil {
 					return nil, Usage(e.Error())
 				}
 			}
 			if q.Action != "list" && q.Action != "usage" {
-				if e := bz.RemotePath(q.Remote); e != nil {
+				if e := storage.RemotePath(q.Remote); e != nil {
 					return nil, Usage(e.Error())
 				}
 			}
@@ -49,7 +50,7 @@ func (a *app) storage() {
 				}
 				q.WriteOptions = w
 			}
-			return a.client.Storage(q)
+			return storage.Run(a.client, q)
 		})
 		if s.write {
 			writeFlags(c, false)

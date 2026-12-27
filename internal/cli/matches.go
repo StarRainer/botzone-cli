@@ -1,9 +1,12 @@
 package cli
 
 import (
-	bz "github.com/StarRainer/botzone-cli/internal/botzone"
-	"github.com/spf13/cobra"
 	"strconv"
+
+	"github.com/spf13/cobra"
+
+	bz "github.com/StarRainer/botzone-cli/internal/botzone"
+	matchdata "github.com/StarRainer/botzone-cli/internal/matches"
 )
 
 func (a *app) matches() {
@@ -38,7 +41,7 @@ func (a *app) matches() {
 				return nil, e
 			}
 		}
-		out, e := a.client.Matches(scope, target, n, v, before)
+		out, e := matchdata.List(a.client, scope, target, n, v, before)
 		if bz.ErrorCode(e) == "USAGE" {
 			return nil, Usage(e.Error())
 		}
@@ -50,7 +53,7 @@ func (a *app) matches() {
 		if e := id(args[0]); e != nil {
 			return nil, e
 		}
-		return a.client.Match(args[0], nil)
+		return matchdata.Detail(a.client, args[0], nil)
 	})
 	a.command(g, "download DIR MATCH_ID...", "Save replay JSON without overwriting existing files. Check stdout even on failure.", 2, 1<<20, func(cmd *cobra.Command, args []string) (any, error) {
 		for _, mid := range args[1:] {
@@ -58,7 +61,7 @@ func (a *app) matches() {
 				return nil, e
 			}
 		}
-		out := a.client.DownloadMatches(args[0], args[1:])
+		out := matchdata.Download(a.client, args[0], args[1:])
 		a.partial = out.Int("failed") > 0 || len(out["pending_ids"].([]string)) > 0
 		return out, nil
 	})

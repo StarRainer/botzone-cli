@@ -1,12 +1,13 @@
 package cli
 
 import (
-	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 	"github.com/spf13/cobra"
+
+	botapi "github.com/StarRainer/botzone-cli/internal/bot"
 )
 
 func (a *app) publish(g *cobra.Command) {
-	a.command(g, "pending", "List local pending Bot and ladder operations", 0, 0, func(*cobra.Command, []string) (any, error) { return a.client.Pending() })
+	a.command(g, "pending", "List local pending Bot and ladder operations", 0, 0, func(*cobra.Command, []string) (any, error) { return botapi.Pending(a.client) })
 	for _, s := range []struct {
 		use, help string
 		min, max  int
@@ -17,7 +18,7 @@ func (a *app) publish(g *cobra.Command) {
 		{"repair OPERATION_ID [CONFIRMATION]", "Verify a release or restore confirmed runtime differences after creation", 1, 2},
 	} {
 		c := a.command(g, s.use, s.help, s.min, s.max, func(cmd *cobra.Command, args []string) (any, error) {
-			q := bz.BotRequest{Action: cmd.Name(), Public: enabled(cmd, "public"), Persistent: enabled(cmd, "persistent")}
+			q := botapi.Request{Action: cmd.Name(), Public: enabled(cmd, "public"), Persistent: enabled(cmd, "persistent")}
 			if cmd.Flags().Lookup("description") != nil && cmd.Flags().Changed("description") {
 				desc := value(cmd, "description")
 				q.Description = &desc
@@ -33,7 +34,7 @@ func (a *app) publish(g *cobra.Command) {
 					return nil, Usage("Choose simple or json.")
 				}
 				if q.Action == "check" {
-					return a.client.CheckBot(q)
+					return botapi.Check(a.client, q)
 				}
 			case "publish":
 				if e := id(args[0]); e != nil {
@@ -49,7 +50,7 @@ func (a *app) publish(g *cobra.Command) {
 				return nil, e
 			}
 			q.WriteOptions = w
-			return a.client.Release(q)
+			return botapi.Release(a.client, q)
 		})
 		if c.Name() == "create" || c.Name() == "check" {
 			c.Flags().Bool("persistent", false, "Enable persistent execution")

@@ -12,33 +12,35 @@ import (
 	"unicode"
 )
 
-var switches = map[string]string{"simpleio": "simple_io", "enable_keep_running": "persistent", "opensource": "open_source"}
+var Switches = map[string]string{"simpleio": "simple_io", "enable_keep_running": "persistent", "opensource": "open_source"}
 
-func hasSettings(o Object) bool {
-	for _, key := range switches {
+func HasSettings(o Object) bool {
+	for _, key := range Switches {
 		if _, ok := o[key].(bool); !ok {
 			return false
 		}
 	}
 	return true
 }
-func switchFields(o Object) (url.Values, error) {
-	if !hasSettings(o) {
+
+func SwitchFields(o Object) (url.Values, error) {
+	if !HasSettings(o) {
 		return nil, Invalid("Bot settings have not been verified.")
 	}
 	values := url.Values{}
-	for field, key := range switches {
+	for field, key := range Switches {
 		if o[key] == true {
 			values.Set(field, "true")
 		}
 	}
 	return values, nil
 }
-func formTokens(src string, f func(string, attrs, string)) error {
+
+func FormTokens(src string, f func(string, Attrs, string)) error {
 	var groups []bool
-	return tokens(src, func(tag string, a attrs, s string) {
+	return Tokens(src, func(tag string, a Attrs, s string) {
 		if tag == "fieldset" || tag == "optgroup" {
-			groups = append(groups, a.has("disabled"))
+			groups = append(groups, a.Has("disabled"))
 		}
 		if tag == "/fieldset" || tag == "/optgroup" {
 			if len(groups) > 0 {
@@ -57,8 +59,9 @@ func formTokens(src string, f func(string, attrs, string)) error {
 		f(tag, a, s)
 	})
 }
-func verifySwitch(name string, a attrs) error {
-	if !strings.EqualFold(a["type"], "checkbox") || a.has("inherited_disabled") || a.has("disabled") && name != "simpleio" {
+
+func VerifySwitch(name string, a Attrs) error {
+	if !strings.EqualFold(a["type"], "checkbox") || a.Has("inherited_disabled") || a.Has("disabled") && name != "simpleio" {
 		return Invalid("A checkbox is missing, invalid or disabled. Check the form.")
 	}
 	return nil
@@ -66,10 +69,10 @@ func verifySwitch(name string, a attrs) error {
 
 var preWrapper = regexp.MustCompile(`(?si)^(?:<html>\s*<body>\s*)?<pre[^>]*>(.*?)</pre>(?:\s*</body>\s*</html>)?$`)
 
-func formResult(data []byte) (Object, error) {
+func FormResult(data []byte) (Object, error) {
 	raw := strings.TrimSpace(strings.TrimPrefix(string(data), "\ufeff"))
 	if strings.HasPrefix(raw, "<") {
-		raw = html.UnescapeString(capture(preWrapper, raw))
+		raw = html.UnescapeString(Capture(preWrapper, raw))
 	}
 	obj, e := ParseObject([]byte(raw))
 	success, ok := obj["success"].(bool)
@@ -81,17 +84,18 @@ func formResult(data []byte) (Object, error) {
 	}
 	return obj, nil
 }
-func (c *Client) submit(path string, values url.Values) (Object, error) {
-	data, e := c.post(path, values)
+
+func (c *Client) Submit(path string, values url.Values) (Object, error) {
+	data, e := c.Post(path, values)
 	if e != nil {
 		return nil, e
 	}
-	return formResult(data)
+	return FormResult(data)
 }
 
 var simpleFilename = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
-func fileForm(fields url.Values, field, name string, content []byte, kind string) ([]byte, string, error) {
+func FileForm(fields url.Values, field, name string, content []byte, kind string) ([]byte, string, error) {
 	if kind == "" {
 		kind = "application/octet-stream"
 	}
@@ -125,14 +129,15 @@ func fileForm(fields url.Values, field, name string, content []byte, kind string
 	}
 	return data.Bytes(), m.FormDataContentType(), nil
 }
-func (c *Client) submitFile(path string, fields url.Values, field, name string, data []byte, kind string) (Object, error) {
-	body, contentType, e := fileForm(fields, field, name, data, kind)
+
+func (c *Client) SubmitFile(path string, fields url.Values, field, name string, data []byte, kind string) (Object, error) {
+	body, contentType, e := FileForm(fields, field, name, data, kind)
 	if e != nil {
 		return nil, e
 	}
-	resp, e := c.exchange(request{path: path, private: true, data: body, contentType: contentType})
+	resp, e := c.Exchange(Request{Path: path, Private: true, Data: body, ContentType: contentType})
 	if e != nil {
 		return nil, e
 	}
-	return formResult(resp.Body)
+	return FormResult(resp.Body)
 }
