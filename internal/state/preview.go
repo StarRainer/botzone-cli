@@ -122,6 +122,12 @@ func (p *Preview) flush() error {
 	})
 }
 
+// requiresConfirmation also recognizes legacy recursive deletion plans, which
+// stored the code without a separate confirmation_required flag.
+func requiresConfirmation(plan bz.Object) bool {
+	return plan["confirmation_required"] == true || plan["confirmation"] != nil
+}
+
 // Begin retires the caller's previous approval before rebuilding a plan, even if the
 // new preview fails. It also clears this caller's other approvals that require a
 // code, or all of them when replaceAll is set.
@@ -133,7 +139,7 @@ func (p *Preview) Begin(replaceAll bool) error {
 			kept = append(kept, entry)
 		case replaceAll || entry["request"] == p.request:
 			p.previous = entry
-		case entry.Map("plan")["confirmation_required"] != true:
+		case !requiresConfirmation(entry.Map("plan")):
 			// Unrelated previews survive only if they need no confirmation code.
 			kept = append(kept, entry)
 		}
@@ -142,6 +148,8 @@ func (p *Preview) Begin(replaceAll bool) error {
 	return p.flush()
 }
 
+// Compatible allows narrowly defined differences between two plans, such as
+// previously missing parent directories created by a concurrent upload.
 type Compatible func(previous, current bz.Object) bool
 
 // conflictsWithPrevious uses the supplied compatibility rule when present. Otherwise
@@ -183,6 +191,15 @@ func (p *Preview) Save(plan bz.Object, match Compatible) error {
 	return p.flush()
 }
 
+// ConfirmationRequired asks for the code tied to an independently approved
+// preview. Never include the expected code or the caller's input in this error.
+func ConfirmationRequired() *bz.Problem {
+	return bz.Issue(
+		"CONFIRMATION_REQUIRED", "preflight",
+		"Check the confirmation code against the separately approved preview.",
+	)
+}
+
 // Take consumes exactly one matching approval before the caller can submit.
 // Missing or duplicate entries cannot establish what the user reviewed.
 func (p *Preview) Take(confirmation string) (bz.Object, error) {
@@ -209,23 +226,18 @@ func (p *Preview) Take(confirmation string) (bz.Object, error) {
 	if UnixTime() >= expires {
 		return nil, bz.Issue("PREVIEW_REQUIRED", "preflight", "The preview has expired. Preview again.")
 	}
-	if plan["confirmation"] != bz.OrNull(confirmation) {
-		return nil, bz.Issue(
-			"CONFIRMATION_REQUIRED", "preflight",
-			"Check the confirmation code against the separately approved preview.",
-		)
+	if (requiresConfirmation(plan) && confirmation == "") || plan["confirmation"] != bz.OrNull(confirmation) {
+		return nil, ConfirmationRequired()
 	}
 	p.rows = append(p.rows[:index], p.rows[index+1:]...)
 	return plan, p.flush()
 }
 
-// Check saves a dry run or consumes an approved preview and compares it with the
-// current plan. A successful comparison invalidates all previews for the target.
-func (p *Preview) Check(plan bz.Object, options WriteOptions, match Compatible) error {
-	if options.ApplyAccountID == "" {
-		return p.Save(plan, nil)
-	}
-	approved, err := p.Take(options.Confirmation)
+// ConsumeAndCompare takes the matching approval before checking the current plan.
+// A mismatch consumes that approval too. Only a successful comparison invalidates
+// all remaining approvals for the target, including those held by other tasks.
+func (p *Preview) ConsumeAndCompare(plan bz.Object, confirmation string, match Compatible) error {
+	approved, err := p.Take(confirmation)
 	if err != nil {
 		return err
 	}

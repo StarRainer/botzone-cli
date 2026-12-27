@@ -14,15 +14,16 @@ Use paths relative to that root with / separators for REMOTE and TARGET.
 LOCAL and OUT are paths on this machine.
 
 Remote changes require a preview. Downloads write new local files directly.
-For interrupted uploads, check usage and run verify before uploading again.`
+After an interruption, inspect next_command in the error report.
+Run "botzone storage usage" to find pending file uploads.`
 	files.Example = `  botzone storage list
   botzone storage upload test.txt demo/test.txt
   botzone storage verify test.txt demo/test.txt`
 
 	usage := a.command(files, "usage",
 		"Show storage capacity and pending uploads", 0, 0, a.storageAction)
-	usage.Long = `Check space and pending_uploads for the current account. For an interrupted
-upload, run "botzone storage verify LOCAL REMOTE" with the original paths.`
+	usage.Long = `Check space and pending_uploads for the current account. For a pending
+file, run "botzone storage verify LOCAL REMOTE" with the original paths.`
 
 	list := a.command(files, "list [REMOTE]",
 		"List a directory or the storage root", 0, 1, a.storageAction)
@@ -43,8 +44,11 @@ the original upload digest also resolves its pending record on this machine.`
 		"Preview a file upload", 2, 2, a.storageAction)
 	upload.Long = `Supply a regular local file and the full remote path, including the file name.
 A remote file with different content cannot be overwritten.
-If interrupted, check "botzone storage usage". Use the original paths with
-"botzone storage verify LOCAL REMOTE". Do not resubmit an unconfirmed upload.`
+If phase is mkdir, use next_command to list the parent and check whether
+the directory was created. No file data was sent in that phase.
+Run "botzone storage usage" to find pending uploads. For a pending file,
+use "botzone storage verify LOCAL REMOTE" with the original paths.
+Do not resubmit an unconfirmed upload.`
 	upload.Example = "  botzone storage upload test.txt demo/test.txt"
 
 	mkdir := a.command(files, "mkdir REMOTE",

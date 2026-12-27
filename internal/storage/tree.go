@@ -4,7 +4,6 @@ import (
 	"maps"
 	"net/url"
 	"slices"
-	"strings"
 
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 	"github.com/StarRainer/botzone-cli/internal/fileio"
@@ -147,37 +146,39 @@ func removeTree(c *bz.Client, root string, t tree, dest string) error {
 	return nil
 }
 
-// treeOperation previews or applies a copy, move, rename or deletion.
-// A move or rename must verify both trees before removing the source.
-func treeOperation(c *bz.Client, q Request, preview *opstate.Preview) (bz.Object, error) {
+// deleteTarget requires a code for a nonempty directory. Recompute this from the
+// live snapshot so even a damaged legacy preview cannot authorize a silent delete.
+func deleteTarget(c *bz.Client, q Request, preview *opstate.Preview) (bz.Object, error) {
 	apply := q.ApplyAccountID != ""
-	if q.Action == "delete" {
-		t, err := snapshot(c, q.Remote)
-		if err != nil {
-			return nil, err
-		}
-		plan := t.describe(q.Remote)
-		if len(t) > 1 && !apply {
-			plan["confirmation"] = opstate.RandomKey(12)
-		}
-		if err = preview.Check(plan, q.WriteOptions, nil); err != nil {
-			return nil, err
-		}
-		if apply {
-			if err = removeTree(c, q.Remote, t, ""); err != nil {
-				return nil, err
-			}
-		}
-		return plan.With(bz.Object{"deleted": apply}), nil
+	t, err := snapshot(c, q.Remote)
+	if err != nil {
+		return nil, err
 	}
+	plan := t.describe(q.Remote)
+	if !apply && len(t) > 1 {
+		plan["confirmation"] = opstate.RandomKey(12)
+	}
+	if err = q.saveOrConsumePreview(preview, plan, nil); err != nil {
+		return nil, err
+	}
+	if apply {
+		// Consume and compare first. If an empty directory gained a child,
+		// the original approval must expire even if the directory empties again.
+		if len(t) > 1 && q.Confirmation == "" {
+			return nil, opstate.ConfirmationRequired()
+		}
+		if err = removeTree(c, q.Remote, t, ""); err != nil {
+			return nil, err
+		}
+	}
+	return plan.With(bz.Object{"deleted": apply}), nil
+}
 
-	if q.Action == "rename" && strings.Contains(q.Target, "/") {
-		return nil, bz.Invalid("For rename, specify a new name in the same directory. Use move to change directories.")
-	}
+// transferTree previews or applies a copy, move or rename. Moving requires
+// verification of both trees before removing the source.
+func transferTree(c *bz.Client, q Request, preview *opstate.Preview) (bz.Object, error) {
+	apply := q.ApplyAccountID != ""
 	dest := q.destination()
-	if RemotePath(dest) != nil || overlaps(q.Remote, dest) {
-		return nil, bz.Invalid("The source and destination must be different and neither may contain the other.")
-	}
 	dir, name := splitRemote(dest)
 	root, entries, dirs, err := directoryPlan(c, dir)
 	if err != nil {
@@ -202,7 +203,7 @@ func treeOperation(c *bz.Client, q Request, preview *opstate.Preview) (bz.Object
 
 	remove := q.Action == "move" || q.Action == "rename"
 	plan.With(bz.Object{"target": dest, "new_directories": dirs, "remove_source": remove})
-	if err = preview.Check(plan, q.WriteOptions, nil); err != nil {
+	if err = q.saveOrConsumePreview(preview, plan, nil); err != nil {
 		return nil, err
 	}
 	if !apply {
@@ -240,7 +241,7 @@ func treeOperation(c *bz.Client, q Request, preview *opstate.Preview) (bz.Object
 // copyTree creates destination directories and copies the approved files in order.
 // It rechecks each source digest and destination before uploading.
 func copyTree(c *bz.Client, src, dest string, t tree, dirs []string) error {
-	if err := makeDirs(c, dirs); err != nil {
+	if _, err := makeDirs(c, dirs); err != nil {
 		return err
 	}
 	for _, relative := range t.keys() {
