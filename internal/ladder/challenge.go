@@ -1,127 +1,24 @@
 package ladder
 
 import (
-	"context"
 	"net/url"
 	"slices"
-	"time"
 
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
-	matchdata "github.com/StarRainer/botzone-cli/internal/matches"
 	ops "github.com/StarRainer/botzone-cli/internal/operations"
 	opstate "github.com/StarRainer/botzone-cli/internal/state"
 )
 
-// binding selects the account, Bot version, settings and opponent choice that must
-// still match the challenge preview at submission time.
-func binding(q Request, result bz.Object) bz.Object {
+// challengeBinding selects the account, Bot version, settings and opponent
+// choice that must still match the preview at submission time.
+func challengeBinding(q Request, result bz.Object) bz.Object {
 	me := result.Map("bot")
 	plan := bz.Subset(me, "bot_id", "game_id", "version_id", "version", "simple_io", "persistent", "open_source")
 	return plan.With(bz.Object{"action": q.Action, "account_id": me["author_id"], "choice": q.Choice})
 }
 
-// verifyChallenge looks up the receipt's match in ladder history, falling back to a
-// public replay for an early result.
-// A nil result without an error means the match is not ready to verify.
-func verifyChallenge(c *bz.Client, q Request, accountID string, record bz.Object) (bz.Object, error) {
-	matchID := record.String("match_id")
-	me, opponent := record.Map("bot"), record.Map("opponent")
-	if !bz.ValidID(matchID) || !bz.ValidID(opponent.String("bot_id")) ||
-		!bz.ValidID(opponent.String("version_id")) || opponent["bot_id"] == me["bot_id"] {
-		return nil, opstate.InvalidPending()
-	}
-
-	rows, err := historyRows(c, q.BotID, accountID)
-	if err != nil {
-		return nil, err
-	}
-	var row bz.Object
-	for _, r := range rows {
-		if r["match_id"] == matchID {
-			if row != nil {
-				return nil, bz.Invalid("The receipt matches multiple ladder entries.")
-			}
-			row = r
-		}
-	}
-	ranked := row != nil
-	if ranked {
-		if row["status"] != "回放" {
-			return nil, nil
-		}
-		if row["game_id"] != nil && row["game_id"] != me["game_id"] {
-			return nil, bz.Invalid("The ladder match is for a different game.")
-		}
-		row.With(bz.Object{"game": me["game"], "status": "finished", "selfplay": false})
-	} else {
-		// A public replay can establish a result before the ladder lists it.
-		// Only the ladder history can confirm that the result was ranked.
-		recent, err := matchdata.Recent(c, 0, me, me.String("bot_id"), me.Int("version"), "", 1)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range recent["matches"].([]bz.Object) {
-			if r["match_id"] == matchID {
-				row = r
-				break
-			}
-		}
-		if row == nil || matchdata.MatchStatus(row.String("status")) != "finished" {
-			return nil, nil
-		}
-	}
-	return verifyPlayers(c, row, me, opponent, ranked)
-}
-
-// verifyPlayers checks both Bots and their versions against the saved challenge and
-// public replay before reporting the result from the challenger's seat.
-func verifyPlayers(c *bz.Client, row, me, opponent bz.Object, ranked bool) (bz.Object, error) {
-	players := matchdata.Players(row)
-	if len(players) != 2 || players[0]["bot_id"] == players[1]["bot_id"] {
-		return nil, bz.Invalid("The receipt does not match both Bots.")
-	}
-	for _, player := range players {
-		expected := opponent
-		if player["bot_id"] == me["bot_id"] {
-			expected = me
-		} else if player["bot_id"] != opponent["bot_id"] {
-			return nil, bz.Invalid("The receipt does not match both Bots.")
-		}
-		if player["author_id"] != nil && player["author_id"] != expected["author_id"] {
-			return nil, bz.Invalid("The match owner differs from the challenge record.")
-		}
-	}
-
-	proof, err := matchdata.VerifyReplay(c, row, me)
-	if err != nil {
-		return nil, err
-	}
-	seats := proof["seats"].([]int)
-	if len(seats) != 1 {
-		return nil, bz.InvalidResponse()
-	}
-	seat := seats[0]
-	replayOpponent := matchdata.Players(proof)[1-seat]
-	listedOpponent := players[1-seat]
-	if proof["judge_error"] == true ||
-		!bz.Same(listedOpponent["version"], opponent["version"]) ||
-		listedOpponent["name"] != opponent["name"] || listedOpponent["author"] != opponent["author"] ||
-		(replayOpponent["player_id"] != nil && replayOpponent["player_id"] != opponent["version_id"]) ||
-		(replayOpponent["account_id"] != nil && replayOpponent["account_id"] != opponent["author_id"]) {
-		return nil, bz.Invalid("The opponent version, account or final result does not match.")
-	}
-	return bz.Object{
-		"finished":         true,
-		"ranked_confirmed": ranked,
-		"seat":             seat,
-		"result":           matchdata.ResultFor(players, seat),
-		"scores":           []any{players[0]["score"], players[1]["score"]},
-	}, nil
-}
-
-// transition appends a challenge event to the local journal.
-// A failed append leaves the outcome uncertain and must
-// not trigger another submission.
+// transition appends a challenge event to the local journal. A failed append
+// leaves the outcome uncertain and must not trigger another submission.
 func transition(dir string, record bz.Object, event string, changes bz.Object) (bz.Object, error) {
 	row, err := ops.AppendEvent(dir, event, record.Without("event", "utc", "format").With(changes))
 	if err != nil {
@@ -140,110 +37,20 @@ func recentIDs(c *bz.Client, botID, accountID string) ([]string, error) {
 	return result["match_ids"].([]string), nil
 }
 
-// follow checks an existing challenge within the requested time limit.
-// Without a receipt, new history entries are only possible matches and cannot
-// establish success.
-func follow(c *bz.Client, q Request, target ladderTarget, record bz.Object) (bz.Object, error) {
-	if record["event"] == "verified" || record["event"] == "rejected" {
-		return record, nil
-	}
-	ctx, cancel := context.WithTimeout(c.Ctx, time.Duration(q.Wait)*time.Second)
-	defer cancel()
-	probe := *c
-	probe.Ctx = ctx
-
-	// Without a receipt, new history entries are only leads for reconciliation.
-	if record["event"] == "sending" {
-		result := record.Clone().With(bz.Object{"event": "uncertain", "submitted": nil})
-		ids, err := recentIDs(&probe, q.BotID, target.accountID)
-		if err != nil {
-			return result.With(bz.ErrorInfo(err)).With(bz.Object{
-				"phase":   "verify",
-				"warning": "Could not confirm the receipt or ladder record. Check later with --reconcile. Do not resubmit.",
-			}), nil
-		}
-		unconfirmed := []string{}
-		for _, id := range ids {
-			if !containsID(record["before"], id) {
-				unconfirmed = append(unconfirmed, id)
-			}
-		}
-		return result.With(bz.Object{
-			"unconfirmed_ids": unconfirmed,
-			"warning":         "No verifiable receipt. Check the ladder history before starting another match.",
-		}), nil
-	}
-
-	deadline, _ := ctx.Deadline()
-	result := record.Clone()
-	for {
-		confirmed, err := verifyChallenge(&probe, q, target.accountID, record)
-		if err != nil {
-			return result.With(bz.ErrorInfo(err)).With(bz.Object{
-				"phase":   "verify",
-				"warning": "Receipt saved, but verification failed or was rate limited. Check later with --reconcile. Do not resubmit.",
-			}), nil
-		}
-		if ctx.Err() != nil {
-			return result, nil
-		}
-		if confirmed != nil {
-			result.With(confirmed)
-			if confirmed["ranked_confirmed"] == true {
-				return transition(target.dir, result, "verified", nil)
-			}
-		}
-		if time.Now().Add(5 * time.Second).After(deadline) {
-			return result, nil
-		}
-		if err = probe.Sleep(5 * time.Second); err != nil {
-			return result, nil
-		}
-	}
-}
-
-// containsID checks both in-memory string lists and arrays decoded from a saved JSON
-// record for a match ID.
-func containsID(list any, id string) bool {
-	switch v := list.(type) {
-	case []string:
-		return slices.Contains(v, id)
-	case []any:
-		return slices.Contains(v, any(id))
-	}
-	return false
-}
-
-// next builds the verification command for this Bot without repeating the opponent
-// choice or the original write approval.
-func (q Request) next() []string {
+// reconcileCommand omits the opponent choice and original approval so
+// recovery can only inspect the recorded request.
+func (q Request) reconcileCommand() []string {
 	return []string{"botzone", "ladder", "challenge", q.BotID, "--reconcile"}
 }
 
-// submitChallenge rechecks the approved Bot and current opponent, saves the request
-// and submits it once. A lost response leaves the request available for verification.
-func submitChallenge(c *bz.Client, q Request, target ladderTarget) (bz.Object, error) {
-	original := target.original
-	if original["choice"] != q.Choice {
-		return nil, bz.Invalid("The opponent selection differs from the preview. Preview again.")
-	}
-	journal, err := ops.Records(target.dir)
-	if err != nil {
-		return nil, err
-	}
-	requestID := original.String("request_id")
-	if !ops.RequestID.MatchString(requestID) || journal[requestID] != nil {
-		return nil, bz.Uncertain("This challenge request is invalid or already recorded. Do not resubmit.")
-	}
-	before, err := recentIDs(c, q.BotID, target.accountID)
-	if err != nil {
-		return nil, err
-	}
-
-	// A strategy may select a different opponent when the roster refreshes.
-	// Reject version changes for any Bot already seen during this request.
-	versions := map[string]string{original.String("opponent_id"): original.String("opponent_version_id")}
-	var result, opponent bz.Object
+// recheckOpponent validates a refreshed roster and verifies the selection
+// again before the write. A strategy may select a new opponent, but each
+// previously observed Bot must keep its original version.
+func recheckOpponent(c *bz.Client, q Request, target ladderTarget) (bz.Object, error) {
+	approved := target.approvedPlan
+	versions := map[string]string{approved.String("opponent_id"): approved.String("opponent_version_id")}
+	var result bz.Object
+	var err error
 	for attempt := 0; attempt < 2; attempt++ {
 		if attempt == 1 {
 			target.html, _, err = c.Listing(target.accountID)
@@ -255,10 +62,10 @@ func submitChallenge(c *bz.Client, q Request, target ladderTarget) (bz.Object, e
 		if err != nil {
 			return nil, err
 		}
-		if len(bz.Differences(binding(q, result), original)) != 0 {
+		if len(bz.Differences(challengeBinding(q, result), approved)) != 0 {
 			return nil, bz.Invalid("The account, game, Bot or version differs from the preview. Preview again.")
 		}
-		opponent = result.Map("selected")
+		opponent := result.Map("selected")
 		if opponent == nil {
 			return result.With(bz.Object{
 				"dry_run":   false,
@@ -273,6 +80,67 @@ func submitChallenge(c *bz.Client, q Request, target ladderTarget) (bz.Object, e
 		}
 		versions[id] = version
 	}
+
+	return result, nil
+}
+
+// challengeFailure reports an explicit rejection or retains the sending record
+// for reconciliation. Unknown delivery must never trigger a second submission.
+func challengeFailure(c *bz.Client, q Request, target ladderTarget, record bz.Object, err error) (bz.Object, error) {
+	switch bz.ErrorCode(err) {
+	case "REJECTED":
+		return transition(target.dir, record, "rejected", bz.Object{"submitted": false})
+	case "RATE_LIMITED", "AUTH_REQUIRED":
+		return nil, bz.Uncertain("Pause requests. Resume with --reconcile to verify the result. Do not resubmit.",
+			bz.ErrorInfo(err), bz.Object{"next_command": q.reconcileCommand()})
+	}
+	out, followErr := followChallenge(c, q, target, record)
+	if followErr == nil && out["error_code"] == nil {
+		out.With(bz.ErrorInfo(err))
+		out["phase"] = "submit"
+	}
+	return out, followErr
+}
+
+// newMatchID requires a match absent from both the preceding ladder history
+// and receipts already attributed to other requests.
+func newMatchID(id string, before []string, journal map[string]bz.Object) bool {
+	if !bz.ValidID(id) || slices.Contains(before, id) {
+		return false
+	}
+	for _, record := range journal {
+		if record["match_id"] == id {
+			return false
+		}
+	}
+	return true
+}
+
+// submitChallenge rechecks the approved Bot and current opponent, saves the request
+// and submits it once. A lost response leaves the request available for verification.
+func submitChallenge(c *bz.Client, q Request, target ladderTarget) (bz.Object, error) {
+	approved := target.approvedPlan
+	if approved["choice"] != q.Choice {
+		return nil, bz.Invalid("The opponent selection differs from the preview. Preview again.")
+	}
+	journal, err := ops.Records(target.dir)
+	if err != nil {
+		return nil, err
+	}
+	requestID := approved.String("request_id")
+	if !ops.RequestID.MatchString(requestID) || journal[requestID] != nil {
+		return nil, bz.Uncertain("This challenge request is invalid or already recorded. Do not resubmit.")
+	}
+	before, err := recentIDs(c, q.BotID, target.accountID)
+	if err != nil {
+		return nil, err
+	}
+
+	result, err := recheckOpponent(c, q, target)
+	if err != nil || result.Map("selected") == nil {
+		return result, err
+	}
+	opponent := result.Map("selected")
 
 	me := result.Map("bot")
 	var strategy any = q.Choice
@@ -299,30 +167,12 @@ func submitChallenge(c *bz.Client, q Request, target ladderTarget) (bz.Object, e
 		opponent.String("bot_id"): {"true"},
 	})
 	if err != nil {
-		switch bz.ErrorCode(err) {
-		case "REJECTED":
-			return transition(target.dir, record, "rejected", bz.Object{"submitted": false})
-		case "RATE_LIMITED", "AUTH_REQUIRED":
-			return nil, bz.Uncertain("Pause requests. Resume with --reconcile to verify the result. Do not resubmit.",
-				bz.ErrorInfo(err), bz.Object{"next_command": q.next()})
-		}
-		out, followErr := follow(c, q, target, record)
-		if followErr == nil && out["error_code"] == nil {
-			out.With(bz.ErrorInfo(err))
-			out["phase"] = "submit"
-		}
-		return out, followErr
+		return challengeFailure(c, q, target, record, err)
 	}
 
 	matchID := reply.String("matchid")
-	invalid := !bz.ValidID(matchID) || slices.Contains(before, matchID)
-	for _, r := range journal {
-		if r["match_id"] == matchID {
-			invalid = true
-		}
-	}
-	if invalid {
-		out, err := follow(c, q, target, record)
+	if !newMatchID(matchID, before, journal) {
+		out, err := followChallenge(c, q, target, record)
 		if err == nil {
 			out["receipt_invalid"] = true
 		}
@@ -337,7 +187,7 @@ func submitChallenge(c *bz.Client, q Request, target ladderTarget) (bz.Object, e
 	if err != nil {
 		return nil, err
 	}
-	return follow(c, q, target, row)
+	return followChallenge(c, q, target, row)
 }
 
 // Challenge submits at most once. Reconciliation checks the recorded request
@@ -354,7 +204,7 @@ func Challenge(c *bz.Client, q Request) (bz.Object, error) {
 		var err error
 		switch {
 		case q.Reconcile:
-			result, err = follow(c, q, target, target.original)
+			result, err = followChallenge(c, q, target, target.pendingRecord)
 		case q.ApplyAccountID != "":
 			result, err = submitChallenge(c, q, target)
 		default:
@@ -364,7 +214,7 @@ func Challenge(c *bz.Client, q Request) (bz.Object, error) {
 			}
 			chosen := result.Map("selected")
 			if chosen != nil {
-				plan := binding(q, result).With(bz.Object{
+				plan := challengeBinding(q, result).With(bz.Object{
 					"request_id":          opstate.RandomKey(16),
 					"opponent_id":         chosen["bot_id"],
 					"opponent_version_id": chosen["version_id"],
@@ -391,7 +241,7 @@ func Challenge(c *bz.Client, q Request) (bz.Object, error) {
 		})
 		switch result.String("event") {
 		case "uncertain", "submitted":
-			result.With(bz.Object{"status": "pending", "next_command": q.next()})
+			result.With(bz.Object{"status": "pending", "next_command": q.reconcileCommand()})
 			return nil, bz.Uncertain("Challenge outcome unknown. Verify later with --reconcile only. Do not resubmit.",
 				bz.Object{"phase": "verify"}, result)
 		case "rejected":

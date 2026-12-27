@@ -32,6 +32,27 @@ func GameNumber(v any) (*big.Rat, bool) {
 	return nil, false
 }
 
+// TwoPlayerResult compares the unrounded scores from one seat's perspective.
+// Both recorded and live matches use the same win, loss and draw rules.
+func TwoPlayerResult(score, opponent any) (string, bool) {
+	mine, ok := GameNumber(score)
+	if !ok {
+		return "", false
+	}
+	theirs, ok := GameNumber(opponent)
+	if !ok {
+		return "", false
+	}
+	switch mine.Cmp(theirs) {
+	case 1:
+		return "win", true
+	case -1:
+		return "loss", true
+	default:
+		return "draw", true
+	}
+}
+
 // EqualGameJSON compares numeric values exactly while allowing different JSON spellings
 // of the same number (for example, 1 and 1.0).
 func EqualGameJSON(a, b any) bool {

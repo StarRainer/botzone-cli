@@ -23,12 +23,12 @@ func TestHelpGuidance(t *testing.T) {
 		{"matches download", []string{
 			"botzone matches download ./replays MATCH_ID", "MATCH_ID.json", "pending_ids",
 		}},
-		{"bot create", []string{"language_ids", "simple or json", "ready_to_submit", "--public"}},
+		{"bot create", []string{"language_ids", "simple or json", "ready_to_submit", "--public", "between turns"}},
 		{"bot repair", []string{"release-", "repairable", "confirmation"}},
 		{"bot delete", []string{"every version", "separate approval", "CONFIRMATION"}},
 		{"ladder join", []string{"--accept-score-reset", "separate approval"}},
-		{"ladder challenge", []string{"omit TARGET", "highest", "lowest", "above", "below"}},
-		{"storage upload", []string{"storage usage", "storage verify", "Do not resubmit"}},
+		{"ladder challenge", []string{"omit TARGET", "highest", "lowest", "above", "below", "nearest rank"}},
+		{"storage upload", []string{"storage usage", "storage verify", "phase is mkdir", "next_command", "Do not resubmit"}},
 		{"storage delete", []string{"nonempty", "CONFIRMATION"}},
 		{"localai play", []string{"real match", "no preview", "localai key check", "seat order"}},
 	} {

@@ -12,22 +12,11 @@ import (
 
 var scoreRE = regexp.MustCompile(`^-?\d+(?:\.\d+)?$`)
 
-var DecimalRE = regexp.MustCompile(`^\d+$`)
+var decimalRE = regexp.MustCompile(`^\d+$`)
 
-var playerLink = regexp.MustCompile(`^/game/ranklist/([a-f0-9]{24})/([a-f0-9]{24})$`)
+var rankLink = regexp.MustCompile(`^/game/ranklist/([a-f0-9]{24})/([a-f0-9]{24})$`)
 
 var favorite = regexp.MustCompile(`AddFavoriteBot\([^,]*,\s*['"]([a-f0-9]{24})['"]`)
-
-// ParseScore parses a displayed ranking score, returning nil for missing data.
-func ParseScore(s string) any {
-	if scoreRE.MatchString(s) {
-		n, err := strconv.ParseFloat(s, 64)
-		if err == nil {
-			return n
-		}
-	}
-	return nil
-}
 
 // parseMatchScore normalizes redundant zeros in an HTML score while keeping the exact
 // decimal value for comparison with the replay's JSON finish event.
@@ -60,10 +49,9 @@ func MatchStatus(s string) string {
 	return "unknown"
 }
 
-// Players returns the parsed players in seat order.
+// Players reads seat order from a parsed match or a decoded JSON replay.
 func Players(match bz.Object) []bz.Object {
-	players, _ := match["players"].([]bz.Object)
-	return players
+	return match.Objects("players")
 }
 
 // ResultFor compares two scores from the requested seat's perspective.
@@ -72,48 +60,154 @@ func ResultFor(players []bz.Object, seat int) any {
 	if len(players) != 2 || seat < 0 || seat > 1 {
 		return nil
 	}
-	score, hasScore := bz.GameNumber(players[seat]["score"])
-	opponentScore, hasOpponentScore := bz.GameNumber(players[1-seat]["score"])
-	if !hasScore || !hasOpponentScore {
+	result, ok := bz.TwoPlayerResult(players[seat]["score"], players[1-seat]["score"])
+	if !ok {
 		return nil
 	}
-	switch score.Cmp(opponentScore) {
-	case 1:
-		return "win"
-	case -1:
-		return "loss"
+	return result
+}
+
+// matchRowReader confines player fields to one matchresult block. Nested divs
+// such as the score must close before the surrounding player block ends.
+type matchRowReader struct {
+	data            bz.Object
+	cells           []string
+	players         []bz.Object
+	player          bz.Object
+	playerDepth     int
+	field, fieldEnd string
+}
+
+// bindID accepts repeated evidence only if it points to the same identifier.
+func bindID(record bz.Object, key, id string) error {
+	if id == "" {
+		return nil
 	}
-	return "draw"
+	if previous := record[key]; previous != nil && previous != id {
+		return bz.Invalid("Conflicting identifiers in the match table.")
+	}
+	record[key] = id
+	return nil
+}
+
+// playerLink reads all available identity evidence, including a favorite button
+// attached to the same anchor as the leaderboard link.
+func (r *matchRowReader) playerLink(attrs bz.Attrs, ranked bool) error {
+	href := attrs["href"]
+	if ranked {
+		if err := bindID(r.player, "author_id", bz.IDAt(href, "/account/")); err != nil {
+			return err
+		}
+	}
+	if ids := rankLink.FindStringSubmatch(href); ids != nil {
+		if ranked {
+			if err := bindID(r.data, "game_id", ids[1]); err != nil {
+				return err
+			}
+		}
+		if err := bindID(r.player, "bot_id", ids[2]); err != nil {
+			return err
+		}
+	}
+	return bindID(r.player, "bot_id", bz.Capture(favorite, attrs["onclick"]))
+}
+
+// readToken collects cell text for the row and player details inside each seat.
+func (r *matchRowReader) readToken(tag string, attrs bz.Attrs, text string, ranked bool) error {
+	switch tag {
+	case "td":
+		r.cells = append(r.cells, "")
+	case "a":
+		if err := bindID(r.data, "match_id", bz.IDAt(attrs["href"], "/match/")); err != nil {
+			return err
+		}
+	case "div":
+		if attrs.Class("matchresult") {
+			if r.player != nil {
+				return bz.Invalid("Overlapping player blocks in the match table.")
+			}
+			r.player = bz.Object{"name": "", "author": "", "bot_id": nil}
+			r.players = append(r.players, r.player)
+		}
+		if r.player != nil {
+			r.playerDepth++
+		}
+	case "/div":
+		if r.player != nil {
+			r.playerDepth--
+			if r.playerDepth == 0 {
+				r.player = nil
+				r.field, r.fieldEnd = "", ""
+			}
+		}
+	case "":
+		if len(r.cells) > 0 {
+			r.cells[len(r.cells)-1] += text
+		}
+		if r.field != "" {
+			r.player[r.field] = r.player.String(r.field) + text
+		}
+		return nil
+	}
+	if r.player == nil {
+		return nil
+	}
+	switch {
+	case attrs.Class("score"):
+		if _, seen := r.player["score"]; seen {
+			return bz.Invalid("Duplicate score in a match seat.")
+		}
+		r.player["score"] = ""
+		r.field, r.fieldEnd = "score", "/"+tag
+	case attrs.Class("botname") || attrs.Class("username"):
+		r.field, r.fieldEnd = "name", "/"+tag
+	case attrs.Class("version"):
+		if _, seen := r.player["version"]; seen {
+			return bz.Invalid("Duplicate version in a match seat.")
+		}
+		r.player["version"] = ""
+		r.field, r.fieldEnd = "version", "/"+tag
+	case attrs.Class("smallusername"):
+		r.field, r.fieldEnd = "author", "/"+tag
+	case tag == r.fieldEnd:
+		r.field = ""
+	}
+	if tag == "a" {
+		return r.playerLink(attrs, ranked)
+	}
+	return nil
+}
+
+// pageCursor accepts one valid cursor from a public pagination link.
+func pageCursor(href string) string {
+	if !strings.HasPrefix(href, "/globalmatchlist?") {
+		return ""
+	}
+	page, err := url.Parse(href)
+	if err != nil {
+		return ""
+	}
+	ids := page.Query()["startid"]
+	if len(ids) != 1 || !bz.ValidID(ids[0]) {
+		return ""
+	}
+	return ids[0]
 }
 
 // MatchTable extracts match rows and the next page cursor. Ranked tables
 // can link to a match before the player details become available.
 func MatchTable(src string, ladder bool) ([]bz.Object, string, error) {
-	var row, player bz.Object
-	var cursor, field, end string
-	var cells []string
+	var row *matchRowReader
+	var cursor string
 	rows := []bz.Object{}
 	var err error
-	bind := func(m bz.Object, k, v string) {
-		if v == "" {
-			return
-		}
-		if prev := m[k]; prev != nil && prev != v {
-			err = bz.Invalid("Conflicting identifiers in the match table.")
-			return
-		}
-		m[k] = v
-	}
-	bz.Tokens(src, func(tag string, attrs bz.Attrs, text string) {
+	tokenErr := bz.Tokens(src, func(tag string, attrs bz.Attrs, text string) {
 		if err != nil {
 			return
 		}
-		href := attrs["href"]
-		if tag == "a" && strings.HasPrefix(href, "/globalmatchlist?") {
-			if u, parseErr := url.Parse(href); parseErr == nil {
-				if v := u.Query()["startid"]; len(v) == 1 && bz.ValidID(v[0]) {
-					cursor = v[0]
-				}
+		if tag == "a" {
+			if next := pageCursor(attrs["href"]); next != "" {
+				cursor = next
 			}
 		}
 		if tag == "tr" {
@@ -121,91 +215,33 @@ func MatchTable(src string, ladder bool) ([]bz.Object, string, error) {
 				err = bz.Invalid("Unexpected ladder history table format.")
 				return
 			}
-			cells = nil
-			row = bz.Object{"players": []bz.Object{}}
-			player = nil
-			field = ""
+			row = &matchRowReader{data: bz.Object{}, players: []bz.Object{}}
 			return
 		}
 		if row == nil {
 			return
 		}
-		switch tag {
-		case "td":
-			cells = append(cells, "")
-		case "a":
-			bind(row, "match_id", bz.IDAt(href, "/match/"))
-		case "div":
-			if attrs.Class("matchresult") {
-				player = bz.Object{
-					"name":    "",
-					"author":  "",
-					"score":   "",
-					"version": "",
-					"bot_id":  nil,
-				}
-				row["players"] = append(Players(row), player)
-			}
-		case "":
-			if len(cells) > 0 {
-				cells[len(cells)-1] += text
-			}
-			if field != "" {
-				player[field] = player.String(field) + text
-			}
-			return
-		case "/tr":
-			matchID := row.String("match_id")
-			if matchID == "" {
-				if ladder {
-					err = bz.Invalid("Could not verify the ladder match link.")
-				}
-				row = nil
-				return
-			}
-			if err = finishMatchRow(row, cells, ladder); err != nil {
-				return
-			}
-			rows = append(rows, row)
-			row = nil
-			player = nil
-			field = ""
+		if tag != "/tr" {
+			err = row.readToken(tag, attrs, text, ladder)
 			return
 		}
-		if player == nil {
-			return
-		}
-		switch {
-		case attrs.Class("score"):
-			field, end = "score", "/"+tag
-		case attrs.Class("botname") || attrs.Class("username"):
-			field, end = "name", "/"+tag
-		case attrs.Class("version"):
-			field, end = "version", "/"+tag
-		case attrs.Class("smallusername"):
-			field, end = "author", "/"+tag
-		case tag == end:
-			field = ""
-		}
-		if tag == "a" {
-			m := playerLink.FindStringSubmatch(href)
-			fav := bz.Capture(favorite, attrs["onclick"])
+		row.data["players"] = row.players
+		if row.player != nil {
+			err = bz.Invalid("Unclosed player block in the match table.")
+		} else if row.data.String("match_id") == "" {
 			if ladder {
-				bind(player, "author_id", bz.IDAt(href, "/account/"))
-				if len(m) > 0 {
-					bind(row, "game_id", m[1])
-					bind(player, "bot_id", m[2])
-				}
-				bind(player, "bot_id", fav)
-			} else if len(m) > 0 {
-				player["bot_id"] = m[2]
-			} else if fav != "" {
-				player["bot_id"] = fav
+				err = bz.Invalid("Could not verify the ladder match link.")
 			}
+		} else if err = finishMatchRow(row.data, row.cells, ladder); err == nil {
+			rows = append(rows, row.data)
 		}
+		row = nil
 	})
 	if err != nil {
 		return nil, "", err
+	}
+	if tokenErr != nil {
+		return nil, "", tokenErr
 	}
 	if row != nil || !ladder && len(rows) == 0 {
 		return nil, "", bz.Invalid("Could not read the public match list.")
@@ -233,7 +269,7 @@ func finishMatchRow(row bz.Object, cells []string, ladder bool) error {
 		player["author"] = strings.TrimSpace(player.String("author"))
 		version := strings.TrimSpace(player.String("version"))
 		player["version"] = nil
-		if DecimalRE.MatchString(version) {
+		if decimalRE.MatchString(version) {
 			if number, err := strconv.Atoi(version); err == nil {
 				player["version"] = number
 			}

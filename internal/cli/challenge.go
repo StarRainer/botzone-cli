@@ -9,25 +9,32 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/ladder"
 )
 
+const targetHelp = `Choose a Bot ID or a rank strategy among eligible opponents.
+"highest" and "lowest" pick the best and worst ranks respectively.
+"above" and "below" pick the nearest rank ahead of or behind yours.`
+
 // challenge registers opponent lookup and the two forms of a ranked challenge.
 func (a *app) challenge(ranks *cobra.Command) {
 	opponents := a.command(ranks, "opponents [BOT_ID [TARGET]]",
-		"Check eligible opponents and quota without starting a match", 0, 2, a.selectOpponent)
+		"Check eligible opponents and quota without starting a match", 0, 2, a.listOpponents)
 	opponents.Long = `Supply your ranked BOT_ID, or use --game if you own one Bot in that game.
 You can omit both if you own just one Bot. With BOT_ID you can also test a
-TARGET (opponent Bot ID, highest, lowest, above or below). No match starts.`
+TARGET. No match starts.
+
+` + targetHelp
 	opponents.Example = `  botzone ladder opponents --game Amazons
   botzone ladder opponents BOT_ID above`
 	flagOnce(opponents.Flags(), "game", "Choose a `GAME` with exactly one owned Bot")
 
 	challenge := a.command(ranks, `challenge BOT_ID TARGET [--apply ACCOUNT_ID [--wait SECONDS]]
   botzone ladder challenge BOT_ID --reconcile [--wait SECONDS]`,
-		"Preview a ranked challenge against one opponent", 1, 2, a.selectOpponent)
+		"Preview a ranked challenge against one opponent", 1, 2, a.runChallenge)
 	challenge.DisableFlagsInUseLine = true
 	challenge.Long = `Check "botzone ladder opponents BOT_ID" for eligible opponents and quota.
-TARGET can be an opponent's Bot ID or a strategy (highest, lowest, above
-or below). Strategies select again at submission. Use a Bot ID to choose
-a specific opponent.
+
+` + targetHelp + `
+
+Strategies select again at submission. Use a Bot ID to choose a specific opponent.
 
 Applying starts a real ranked match. If interrupted, omit TARGET when
 checking the result with --reconcile.`
@@ -38,30 +45,41 @@ checking the result with --reconcile.`
 	flagOnce(challenge.Flags(), "wait", "Wait 1 to 300 `SECONDS` for verification (default 60)")
 }
 
-// selectOpponent validates the target and requires its omission for recovery.
-func (a *app) selectOpponent(cmd *cobra.Command, args []string) (any, error) {
-	request := ladder.Request{
-		Action: cmd.Name(),
-		BotID:  arg(args, 0),
-		Choice: arg(args, 1),
-		Game:   value(cmd, "game"),
-	}
+// opponentRequest validates the Bot ID and optional opponent shared by both commands.
+func opponentRequest(action string, args []string) (ladder.Request, error) {
+	request := ladder.Request{Action: action, BotID: arg(args, 0), Choice: arg(args, 1)}
 	if len(args) > 0 {
 		if err := validateID(request.BotID); err != nil {
-			return nil, err
+			return request, err
 		}
 	}
 	if len(args) > 1 {
 		strategy := slices.Contains([]string{"highest", "lowest", "above", "below"}, request.Choice)
 		if request.Choice == request.BotID || !bz.ValidID(request.Choice) && !strategy {
-			return nil, Usage("Choose another Bot ID or highest, lowest, above or below.")
+			return request, Usage("Choose another Bot ID or highest, lowest, above or below.")
 		}
 	}
-	if request.Action == "opponents" {
-		if cmd.Flags().Changed("game") && (request.BotID != "" || request.Game == "") {
-			return nil, Usage("Specify your Bot ID or --game GAME.")
-		}
-		return ladder.Opponents(a.client, request)
+	return request, nil
+}
+
+// listOpponents checks quota and candidate selection without starting a match.
+func (a *app) listOpponents(cmd *cobra.Command, args []string) (any, error) {
+	request, err := opponentRequest(cmd.Name(), args)
+	if err != nil {
+		return nil, err
+	}
+	request.Game = value(cmd, "game")
+	if cmd.Flags().Changed("game") && (request.BotID != "" || request.Game == "") {
+		return nil, Usage("Specify your Bot ID or --game GAME.")
+	}
+	return ladder.Opponents(a.client, request)
+}
+
+// runChallenge previews, submits or reconciles one ranked challenge.
+func (a *app) runChallenge(cmd *cobra.Command, args []string) (any, error) {
+	request, err := opponentRequest(cmd.Name(), args)
+	if err != nil {
+		return nil, err
 	}
 	options, err := writeOptions(cmd, "")
 	if err != nil {

@@ -37,7 +37,7 @@ func TestRecentMatches(t *testing.T) {
 	if err != nil || result["returned"] != 1 || result["next_before"] != nil {
 		t.Fatal(result, err)
 	}
-	first := result["matches"].([]bz.Object)[0]
+	first := result.Objects("matches")[0]
 	if first["raw_status"] != "已完成" ||
 		first["status"] != "finished" ||
 		Players(first)[0]["name"] != "Demo" ||

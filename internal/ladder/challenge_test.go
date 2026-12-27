@@ -59,7 +59,11 @@ func TestRoster(t *testing.T) {
 		"game_id":   testsite.Game,
 	}
 	page := rosterHTML()
+	const enabled = `<a data-submitform="#frmRankMatch">Go</a>`
+	const disabled = `<a disabled data-submitform="#frmRankMatch">Go</a>`
 	invalid := []string{
+		strings.Replace(page, enabled, enabled+disabled, 1),
+		strings.Replace(page, enabled, disabled+enabled, 1),
 		page + page,
 		page[:len(page)-9],
 		strings.Replace(page, "checked", "", 1),
@@ -67,6 +71,12 @@ func TestRoster(t *testing.T) {
 		strings.ReplaceAll(page, "1000.00", "NaN"),
 		strings.ReplaceAll(page, testsite.Other, testsite.Bot),
 		strings.Replace(page, "tabBots", "other", 1),
+		strings.Replace(page, "</tr>", "", 1),
+		strings.Replace(page, "</table>", "", 1),
+		strings.Replace(page, "</form>", "<form></form></form>", 1),
+		strings.Replace(page, `<table id="tabBots">`, `<input type="checkbox"><table id="tabBots">`, 1),
+		strings.Replace(page, `<span class="version">0`, `<span class="version">1`, 1),
+		strings.Replace(page, "<table", `<span class="pull-left">游戏</span><span class="pull-right">Amazons</span><table`, 1),
 	}
 	for _, p := range invalid {
 		if _, e := parseRoster(p, me); e == nil {
@@ -80,7 +90,7 @@ func TestRoster(t *testing.T) {
 		{`<tr class="">`, `<tr class="disabled">`, "empty"},
 	} {
 		r, e := parseRoster(strings.Replace(page, tc.before, tc.after, 1), me)
-		if e != nil || r["reason"] != tc.reason || len(r["candidates"].([]bz.Object)) != 0 {
+		if e != nil || r["reason"] != tc.reason || len(r.Objects("candidates")) != 0 {
 			t.Fatal(e, r)
 		}
 	}
@@ -139,8 +149,8 @@ func TestManualChallenge(t *testing.T) {
 					}
 					return testsite.Response(200, testsite.Encode(bz.Object{"success": true, "matchid": testsite.Match})), nil
 				case strings.HasPrefix(p, "/game/ranklist/"):
-					board := rankRow(1, testsite.Bot, testsite.Account, testsite.Version, 0) +
-						rankRow(2, testsite.Other, opponentOwner, op.Versions[0], 0)
+					board := testsite.RankRow(1, testsite.Bot, testsite.Account, testsite.Version, 0) +
+						testsite.RankRow(2, testsite.Other, opponentOwner, op.Versions[0], 0)
 					return testsite.Response(200, board), nil
 				case p == "/mybots/detail/"+testsite.Other:
 					return testsite.Response(200, testsite.Encode(bz.Object{
@@ -203,7 +213,7 @@ func TestManualChallenge(t *testing.T) {
 				}
 				if elapsed := time.Since(start); elapsed != time.Second || checks != wantChecks ||
 					status["status"] != "pending" || status["phase"] != "verify" ||
-					!bz.Same(status["next_command"], q.next()) {
+					!bz.Same(status["next_command"], q.reconcileCommand()) {
 					t.Fatal(elapsed, checks, status)
 				}
 				if scenario != "lost-timeout" && status["match_id"] != testsite.Match {

@@ -4,133 +4,31 @@ package ladder
 import (
 	"net/url"
 	"path/filepath"
-	"strings"
 
 	"github.com/StarRainer/botzone-cli/internal/bot/query"
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
-	matchdata "github.com/StarRainer/botzone-cli/internal/matches"
 	ops "github.com/StarRainer/botzone-cli/internal/operations"
 	opstate "github.com/StarRainer/botzone-cli/internal/state"
 )
 
+// Request identifies the caller's Bot and the action to preview, apply or
+// reconcile. Only opponent lookup permits Game instead of BotID.
 type Request struct {
-	Action, BotID, Choice, Game string
-	Wait                        int
-	AcceptScoreReset            bool
+	Action, BotID    string
+	Choice           string // Opponent Bot ID or a rank strategy. Omit during recovery.
+	Game             string
+	Wait             int // Seconds allowed for challenge verification. Zero uses the default.
+	AcceptScoreReset bool
 	opstate.WriteOptions
 }
 
+// ladderTarget keeps the consumed approval separate from an existing journal
+// record. Reconciliation must only consult the latter and never submit.
 type ladderTarget struct {
 	accountID, html, dir, path string
-	original                   bz.Object
+	approvedPlan               bz.Object
+	pendingRecord              bz.Object
 	slot                       *opstate.Preview
-}
-
-// historyRows checks the signed-in owner's listing, Bot details and game before
-// returning rows from the private ladder history.
-func historyRows(c *bz.Client, botID, accountID string) ([]bz.Object, error) {
-	src, accountID, err := c.Listing(accountID)
-	if err != nil {
-		return nil, err
-	}
-	bots, err := query.Inventory(src)
-	if err != nil {
-		return nil, err
-	}
-	owned, err := query.SingleBot(bots, botID)
-	if err != nil {
-		return nil, err
-	}
-	gameID := owned.String("game_id")
-	body, err := c.Get("/mybots/detail/"+botID, true)
-	if err != nil {
-		return nil, err
-	}
-	response, err := bz.ParseObject(body)
-	if err != nil {
-		return nil, err
-	}
-	bot := response.Map("bot")
-	table, ok := response["table"].(string)
-	if !ok || response["success"] != true || bot["_id"] != botID || bot.Map("user")["_id"] != accountID {
-		return nil, bz.Invalid("Could not load your ladder history. Check your login.")
-	}
-	if id, ok := bot.Map("game")["_id"]; ok && id != gameID {
-		return nil, bz.Invalid("Your Bot list and match history show different games.")
-	}
-	rows, _, err := matchdata.MatchTable(table, true)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(table) != "" && len(rows) == 0 {
-		return nil, bz.Invalid("Unexpected ladder history table format.")
-	}
-	for _, row := range rows {
-		if row["game_id"] != nil && row["game_id"] != gameID {
-			return nil, bz.Invalid("The ladder match is for a different game.")
-		}
-		for _, player := range matchdata.Players(row) {
-			if player["bot_id"] == botID && player["author_id"] != nil && player["author_id"] != accountID {
-				return nil, bz.Invalid("The account in the ladder match does not match yours.")
-			}
-		}
-	}
-	return rows, nil
-}
-
-// History returns recent ladder matches for one of the signed-in account's Bots.
-func History(c *bz.Client, botID string) (bz.Object, error) {
-	return history(c, botID, "")
-}
-
-// history deduplicates history by match ID and computes the outcome from the
-// requested Bot's seat. Conflicting copies of a row invalidate the result.
-func history(c *bz.Client, botID, accountID string) (bz.Object, error) {
-	rows, err := historyRows(c, botID, accountID)
-	if err != nil {
-		return nil, err
-	}
-	matches := []bz.Object{}
-	matchIDs := []string{}
-	seen := map[string]bz.Object{}
-	for _, row := range rows {
-		players := matchdata.Players(row)
-		seats := []int{}
-		for i, player := range players {
-			if player["bot_id"] == botID {
-				seats = append(seats, i)
-			}
-		}
-		if len(players) > 0 && len(seats) != 1 {
-			return nil, bz.Invalid("Could not uniquely identify your Bot in the ladder match.")
-		}
-		row["seat"] = nil
-		row["result"] = nil
-		if len(seats) == 1 {
-			row["seat"] = seats[0]
-			if row["status"] == "回放" {
-				row["result"] = matchdata.ResultFor(players, seats[0])
-			}
-		}
-		matchID := row.String("match_id")
-		if prior := seen[matchID]; prior != nil {
-			if !prior.Equal(row) {
-				return nil, bz.Invalid("Conflicting ladder records for the same match.")
-			}
-			continue
-		}
-		matches = append(matches, row)
-		matchIDs = append(matchIDs, matchID)
-		seen[matchID] = row
-	}
-	return bz.Object{
-		"bot_id":     botID,
-		"source":     bz.Site + "/mybots/detail/" + botID,
-		"fetched_at": bz.Timestamp(),
-		"scope":      "recent",
-		"match_ids":  matchIDs,
-		"matches":    matches,
-	}, nil
 }
 
 // ladderCompatible compares the game, version and settings across previews.
@@ -207,7 +105,7 @@ func withLadder(c *bz.Client, q Request, fn func(ladderTarget) (bz.Object, error
 		if !q.Reconcile || q.Action != pending.Action || q.BotID != pending.BotID {
 			return nil, pending.Problem()
 		}
-		target.original = pending.Record
+		target.pendingRecord = pending.Record
 	} else if q.Reconcile {
 		return nil, bz.Invalid("No pending operation for this account and Bot. Check the original machine, session and target.")
 	} else {
@@ -216,7 +114,7 @@ func withLadder(c *bz.Client, q Request, fn func(ladderTarget) (bz.Object, error
 			return nil, err
 		}
 		if q.ApplyAccountID != "" {
-			target.original, err = target.slot.Take("")
+			target.approvedPlan, err = target.slot.Take("")
 		} else {
 			err = target.slot.Begin(true)
 		}
@@ -306,7 +204,7 @@ func Membership(c *bz.Client, q Request) (bz.Object, error) {
 	return withLadder(c, q, func(target ladderTarget) (bz.Object, error) {
 		path := filepath.Join(target.dir, "switch.json")
 		if q.Reconcile {
-			return confirmSwitch(c, target, q, target.original, path)
+			return confirmSwitch(c, target, q, target.pendingRecord, path)
 		}
 		plan, result, err := membership(c, target.html, target.accountID, q)
 		if err != nil {
@@ -314,7 +212,7 @@ func Membership(c *bz.Client, q Request) (bz.Object, error) {
 		}
 		desired := q.Action == "join"
 		change := plan["ranked"] != desired
-		if q.ApplyAccountID != "" && !target.original.Equal(plan) {
+		if q.ApplyAccountID != "" && !target.approvedPlan.Equal(plan) {
 			return nil, bz.Invalid("The target, version or status differs from the preview. Preview again.")
 		}
 		if q.ApplyAccountID == "" {

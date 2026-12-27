@@ -15,21 +15,48 @@ var matchIdentity = regexp.MustCompile(`(?m)^[ \t]*(?:(?:var|let|const)\s+)?matc
 
 var avatar = regexp.MustCompile(`^/avatar/([a-f0-9]{24})\.png$`)
 
-// replayField decodes the JSON value assigned to a known field without running page
-// scripts. Missing optional fields yield nil, while malformed values always fail.
-func replayField(html, name string, optional bool) (any, error) {
-	re := regexp.MustCompile(`(?m)^[ \t]*(?:(?:var|let|const)\s+)?` + name + `\s*=\s*`)
-	pos := re.FindStringIndex(html)
+// Replay pages contain several assignments. Compile each identifier once so
+// downloading a batch reuses the same patterns without executing any scripts.
+type replayField struct {
+	name     string
+	pattern  *regexp.Regexp
+	optional bool
+}
+
+var (
+	playerNames = newReplayField("playerNames", false)
+	rawLog      = newReplayField("_rawLogJSON", false)
+	initData    = newReplayField("initdata", true)
+)
+
+// newReplayField recognizes an optional variable declaration followed by
+// an assignment at the start of a line.
+func newReplayField(name string, optional bool) replayField {
+	pattern := regexp.MustCompile(`(?m)^[ \t]*(?:(?:var|let|const)\s+)?` + regexp.QuoteMeta(name) + `\s*=\s*`)
+	return replayField{name: name, pattern: pattern, optional: optional}
+}
+
+// decode reads exactly one JSON value. A missing optional assignment
+// yields nil, while a malformed assignment always fails.
+func (field replayField) decode(html string) (any, error) {
+	pos := field.pattern.FindStringIndex(html)
 	if pos == nil {
-		if optional {
+		if field.optional {
 			return nil, nil
 		}
-		return nil, bz.Invalid("The replay is missing " + name + ". Check visibility and page structure.")
+		return nil, bz.Invalid("The replay is missing " + field.name + ". Check visibility and page structure.")
 	}
 	var v any
-	d := json.NewDecoder(strings.NewReader(html[pos[1]:]))
+	assignment := html[pos[1]:]
+	d := json.NewDecoder(strings.NewReader(assignment))
 	d.UseNumber()
 	if d.Decode(&v) != nil {
+		return nil, bz.InvalidResponse()
+	}
+	// Decode consumes just one value. A second value in this assignment is
+	// malformed, even when the first one is a complete log.
+	rest := strings.TrimLeft(assignment[d.InputOffset():], " \t\r\n")
+	if rest != "" && !strings.HasPrefix(rest, ";") && !strings.HasPrefix(rest, "</script>") {
 		return nil, bz.InvalidResponse()
 	}
 	return v, nil
@@ -57,7 +84,7 @@ func validateLog(log, people []any) (bz.Object, error) {
 			return nil, bz.Invalid("Invalid replay actions.")
 		}
 		for k, v := range m {
-			if DecimalRE.MatchString(k) {
+			if decimalRE.MatchString(k) {
 				n, err := strconv.Atoi(k)
 				if err != nil || n >= len(people) || bz.AsObject(v) == nil {
 					return nil, bz.Invalid("Invalid action or player index in the replay.")
@@ -79,11 +106,11 @@ func parseReplay(html, matchID string) (bz.Object, error) {
 	if ids := matchIdentity.FindStringSubmatch(html); len(ids) > 0 && ids[1] != matchID {
 		return nil, bz.Invalid("The replay does not match the requested match ID.")
 	}
-	rawPlayers, err := replayField(html, "playerNames", false)
+	rawPlayers, err := playerNames.decode(html)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := replayField(html, "_rawLogJSON", false)
+	raw, err := rawLog.decode(html)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +125,7 @@ func parseReplay(html, matchID string) (bz.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	initialData, err := replayField(html, "initdata", true)
+	initialData, err := initData.decode(html)
 	if err != nil {
 		return nil, err
 	}
@@ -110,6 +137,8 @@ func parseReplay(html, matchID string) (bz.Object, error) {
 		if strings.TrimSpace(name) == "" {
 			return nil, bz.Invalid("Missing player name in the replay.")
 		}
+		// For Bot seats this optional ID identifies the version, not the Bot
+		// or its owner. Keep the platform's player_id key in public JSON.
 		playerID := player.String("id")
 		if !bz.ValidID(playerID) {
 			playerID = ""
@@ -266,14 +295,15 @@ func VerifyReplay(client *bz.Client, row, bot bz.Object) (bz.Object, error) {
 			replayed["name"] != fmt.Sprintf("[%s]%s", listed.String("author"), listed.String("name")) {
 			return nil, bz.Invalid("The replay and match list disagree on identity, seats or scores.")
 		}
-		if listed["bot_id"] != bot["bot_id"] && replayed["player_id"] == bot["version_id"] {
+		replayVersionID := replayed["player_id"]
+		if listed["bot_id"] != bot["bot_id"] && replayVersionID == bot["version_id"] {
 			return nil, bz.Invalid("Conflicting opponent version ID.")
 		}
 		if listed["bot_id"] == bot["bot_id"] {
 			if !bz.Same(listed["version"], bot["version"]) ||
 				listed["name"] != bot["name"] ||
 				listed["author"] != bot["author"] ||
-				replayed["player_id"] != nil && replayed["player_id"] != bot["version_id"] ||
+				replayVersionID != nil && replayVersionID != bot["version_id"] ||
 				replayed["account_id"] != nil && replayed["account_id"] != bot["author_id"] {
 				return nil, bz.Invalid("The replay does not match the specified Bot or version.")
 			}

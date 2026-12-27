@@ -45,7 +45,7 @@ func TestOriginalSwitchCases(t *testing.T) {
 // settings were ignored. Each step reloads the saved records to recover from lost
 // repair and ranking responses.
 func TestPrivateReplacement(t *testing.T) {
-	s, c := rankSite(t)
+	s, c := testsite.RankSite(t)
 	s.ID = testsite.Other
 	s.Ranked = true
 	s.Versions = nil

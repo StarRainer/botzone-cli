@@ -1,7 +1,6 @@
 package ladder
 
 import (
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,42 +12,10 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
-// rankRow builds a leaderboard row with distinct Bot and version IDs so tests can
-// check which identifier each column represents.
-func rankRow(rank int, bot, author, vid string, v int) string {
-	return fmt.Sprintf(
-		`<tr data-botid="%s"><td>%d</td><td itemprop="name">Demo</td>`+
-			`<td itemprop="author"><a href="/account/%s">Alice</a></td>`+
-			`<td>1000</td><td>Amazons</td><td itemprop="version">%d</td>`+
-			`<td><button class="btnCopyID" onclick="Botzone.copy('%s')"></button></td></tr>`,
-		bot, rank, author, v, vid,
-	)
-}
-
-// rankSite adds anonymous leaderboard and game catalog responses to an offline
-// account with a single Bot version.
-func rankSite(t *testing.T) (*testsite.BotSite, *bz.Client) {
-	s, c := testsite.Bots(t)
-	s.Versions = []string{testsite.Version}
-	s.Extra = func(r *http.Request) (*http.Response, error) {
-		if strings.HasPrefix(r.URL.Path, "/game/ranklist/") {
-			if r.Header.Get("Cookie") != "" {
-				t.Fatal("ranking should be anonymous")
-			}
-			return testsite.Response(200, rankRow(1, s.ID, s.Author, s.Versions[len(s.Versions)-1], len(s.Versions)-1)), nil
-		}
-		if r.URL.Path == "/games" {
-			return testsite.Response(200, testsite.GameTable), nil
-		}
-		return nil, nil
-	}
-	return s, c
-}
-
 // TestLadderBoard checks a short final page, the ranked version ID and rejection of
 // gaps in consecutive ranks.
 func TestLadderBoard(t *testing.T) {
-	s, c := rankSite(t)
+	s, c := testsite.RankSite(t)
 	out, e := Board(c, "Amazons", 1, 10)
 	if e != nil || out["returned"] != 1 || out["requested"] != 10 {
 		t.Fatal(out, e)
@@ -58,7 +25,10 @@ func TestLadderBoard(t *testing.T) {
 	if e != nil || out["latest_on_ladder"] != true || out["ranked_version_id"] != testsite.Version {
 		t.Fatal(out, e)
 	}
-	if _, e := leaders(bz.Tables(rankRow(3, testsite.Bot, testsite.Account, testsite.Version, 0)), 1); e == nil {
+	if _, ok := out["history"]; ok {
+		t.Fatal("status exposed internal version history")
+	}
+	if _, e := leaders(bz.Tables(testsite.RankRow(3, testsite.Bot, testsite.Account, testsite.Version, 0)), 1); e == nil {
 		t.Fatal("gap")
 	}
 }
@@ -84,7 +54,7 @@ func TestLadderRedirect(t *testing.T) {
 		{"oversize", path + "?page=12345678#" + testsite.Bot, "", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, c := rankSite(t)
+			s, c := testsite.RankSite(t)
 			s.Ranked = true
 			calls := 0
 			s.Extra = func(r *http.Request) (*http.Response, error) {
@@ -103,7 +73,7 @@ func TestLadderRedirect(t *testing.T) {
 				if calls != 2 || r.URL.RequestURI() != tc.page {
 					t.Fatalf("unexpected request %s", r.URL)
 				}
-				return testsite.Response(200, rankRow(tc.rank, testsite.Bot, testsite.Account, testsite.Version, 0)), nil
+				return testsite.Response(200, testsite.RankRow(tc.rank, testsite.Bot, testsite.Account, testsite.Version, 0)), nil
 			}
 			out, err := Status(c, testsite.Bot)
 			if tc.page == "" {
@@ -123,7 +93,7 @@ func TestLadderSwitch(t *testing.T) {
 	for _, action := range []string{"join", "leave"} {
 		for _, scenario := range []string{"ok", "lost", "missing-risk", "version", "pending", "reject"} {
 			t.Run(action+"/"+scenario, func(t *testing.T) {
-				s, c := rankSite(t)
+				s, c := testsite.RankSite(t)
 				s.Ranked = action == "leave"
 				q := Request{Action: action, BotID: testsite.Bot}
 				plan, e := Membership(c, q)
@@ -183,7 +153,7 @@ func TestLadderSwitch(t *testing.T) {
 // TestLadderHistory checks that identical rows yield one result from the Bot's
 // perspective and that conflicting duplicates fail.
 func TestLadderHistory(t *testing.T) {
-	s, c := rankSite(t)
+	s, c := testsite.RankSite(t)
 	row := strings.Replace(testsite.MatchHTML(testsite.Match), "已完成", "回放", 1)
 	table := row + row
 	s.Extra = func(r *http.Request) (*http.Response, error) {
@@ -196,7 +166,7 @@ func TestLadderHistory(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	rows := out["matches"].([]bz.Object)
+	rows := out.Objects("matches")
 	if len(rows) != 1 || rows[0]["result"] != "win" {
 		t.Fatal(rows)
 	}
