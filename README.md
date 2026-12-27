@@ -64,17 +64,36 @@ botzone bot create Amazons Demo rs simple player.rs
 
 ### 自动化调用
 
-成功结果以 UTF-8 JSON 输出到标准输出，进度与诊断写入标准错误。退出码 0 表示成功，1 表示运行失败或部分失败，2 表示用法错误。`matches download` 部分成功时仍会输出 JSON，检查各文件状态与 `pending_ids`。遇到 `RATE_LIMITED` 遵守 `retry_after`。参与一次操作的多个进程可以共用唯一的 `BOTZONE_TASK_ID`，不要跨任务复用。
+成功结果以 UTF-8 JSON 输出到标准输出，进度与诊断写入标准错误。退出码 0 表示成功，1 表示运行失败、业务校验失败或部分失败，2 表示命令用法或参数解析错误。`matches download` 部分成功时仍会输出 JSON，检查各文件状态与 `pending_ids`。遇到 `RATE_LIMITED` 遵守 `retry_after`。参与一次操作的多个进程可以共用唯一的 `BOTZONE_TASK_ID`，不要跨任务复用。
 
 ## 开发与测试
 
-`cmd/botzone` 是程序入口。`internal/cli` 按命令组负责参数和输出，`internal/botzone` 负责平台协议、会话、预览与恢复，`internal/engine` 负责引擎进程和交互格式。面向助手的操作指南留在 CrystaSkills。
+程序从 `cmd/botzone` 启动。`internal/cli` 处理 Cobra 参数、退出码和输出流。业务逻辑按命令组分包，面向助手的指南留在 CrystaSkills。
+
+| `internal/` 下的包 | 职责 |
+| --- | --- |
+| `auth`、`profile` | 登录、登出、账号身份与资料 |
+| `game`、`matches` | 游戏目录、规则、对局列表与回放 |
+| `bot/query`、`bot` | 前者查询 Bot、版本和源码，后者负责提交、修改与恢复 |
+| `ladder`、`storage` | 排名与计分对局、账号文件操作 |
+| `localai`、`engine` | 平台对战转发、本机进程与交互协议 |
+| `botzone` | HTTP 请求、会话凭据、页面解析和通用数据格式 |
+| `fileio`、`state`、`operations` | 本机文件、预览与锁、跨 Bot 和天梯的待核实记录与冲突检查 |
+| `testsite` | 仅供测试使用的合成响应和模拟站点 |
+
+天梯、回放和本机对战只依赖 `bot/query` 中的查询能力。Bot 和天梯通过 `operations` 共享冲突检查，避免两个业务包互相导入。修改状态记录时保留原有目录、编码、预览绑定与恢复行为。
+
+### 本地检查
 
 ```sh
+go mod download
 go mod verify
-go vet ./...
-go test ./...
+go mod tidy -diff
 gofmt -l cmd internal
+go vet ./...
+go test -count=1 -shuffle=on ./...
 ```
 
-测试使用合成页面、临时目录和本地测试子进程。命令参数测试覆盖原指南的 90 个示例。CI 在 Windows、Linux 和 macOS 上执行离线测试，不需要 Botzone 账号。
+`gofmt -l` 应无输出。可在支持竞态检测且有 C 编译器的环境中执行 `go test -race -count=1 ./...`。依赖准备完成后，业务测试只使用合成页面、临时目录和本地子进程，无需 Botzone 账号。不要将真实会话、密钥、私有源码或操作记录放入测试。
+
+持续集成在 Windows、Linux 和 macOS 上安装并启动 CLI，检查帮助、退出码和输出流，再运行离线测试。Linux 另做模块、格式、静态检查和跨包覆盖率统计，并使用稳定版 Go 运行竞态检测。90 个原指南示例用于验证路由和参数，写入测试会实际执行命令处理器，覆盖预览、提交中断、按返回命令核实和跨进程互斥。
