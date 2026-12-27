@@ -99,7 +99,8 @@ func ErrorCode(err error) string {
 }
 func ErrorInfo(err error) Object {
 	var p *Problem
-	if !errors.As(err, &p) {
+	// A plain validation failure after submission cannot establish delivery.
+	if !errors.As(err, &p) || p.Details["error_code"] == "VALIDATION_FAILED" {
 		return Object{"error_code": "WRITE_UNKNOWN"}
 	}
 	o := Object{}

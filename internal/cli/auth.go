@@ -27,13 +27,13 @@ func (a *app) auth() {
 		}
 		fmt.Fprint(cmd.ErrOrStderr(), "Botzone email: ")
 		email, e := bufio.NewReader(a.input).ReadString('\n')
-		if e != nil {
+		if e != nil || a.client.Ctx.Err() != nil {
 			return nil, bz.Invalid("Login canceled.")
 		}
 		fmt.Fprint(cmd.ErrOrStderr(), "Botzone password: ")
 		password, e := term.ReadPassword(int(a.input.Fd()))
 		fmt.Fprintln(cmd.ErrOrStderr())
-		if e != nil {
+		if e != nil || a.client.Ctx.Err() != nil {
 			return nil, bz.Invalid("Login canceled.")
 		}
 		defer clear(password)

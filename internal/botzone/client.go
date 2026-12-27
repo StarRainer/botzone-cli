@@ -87,7 +87,13 @@ func ReadBounded(r *http.Response, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	values := r.Header.Values("Content-Length")
-	if err != nil || r.StatusCode == 206 || r.Header.Values("Content-Range") != nil || len(values) > 1 || r.ContentLength > 0 && r.ContentLength != int64(len(data)) || len(values) == 1 && strings.TrimSpace(values[0]) != strconv.Itoa(len(data)) {
+	incomplete := err != nil || r.StatusCode == 206 || r.Header.Values("Content-Range") != nil || len(values) > 1
+	if len(values) == 1 {
+		raw := strings.TrimSpace(values[0])
+		size, e := strconv.ParseUint(raw, 10, 64)
+		incomplete = incomplete || e != nil || len(raw) > 20 || size != uint64(len(data))
+	}
+	if incomplete || r.ContentLength > 0 && r.ContentLength != int64(len(data)) {
 		return nil, Issue("INCOMPLETE_RESPONSE", "read", "Incomplete response from Botzone")
 	}
 	return data, nil

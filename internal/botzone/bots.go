@@ -359,7 +359,11 @@ func sourceLines(text string) []string {
 	if text == "" {
 		return nil
 	}
-	return strings.SplitAfter(strings.TrimSuffix(text, "\n")+"\n", "\n")[:strings.Count(strings.TrimSuffix(text, "\n"), "\n")+1]
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	for i := range lines {
+		lines[i] += "\n"
+	}
+	return lines
 }
 func (c *Client) Source(id, old, newer, out string, private bool) (Object, error) {
 	if private && out == "" {

@@ -23,10 +23,6 @@ func (x botTarget) record(status, code, phase string, repairable bool) error {
 func (x botTarget) uncertain(cause error, phase string) error {
 	details := ErrorInfo(cause)
 	code := details.String("error_code")
-	if code == "VALIDATION_FAILED" {
-		code = "WRITE_UNKNOWN"
-		details["error_code"] = code
-	}
 	if e := invalidate(x.path); e != nil {
 		return e
 	}

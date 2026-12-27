@@ -577,7 +577,10 @@ func (c *Client) upload(q StorageRequest, uid, record string, p *preview) (Objec
 				return nil, Issue("LOCAL_IO", stage, "Could not safely save the pending record. No file was sent.", details)
 			}
 			if stage == "preflight" {
-				return nil, Issue("DESTINATION_CHANGED", stage, "No file was sent. Check the directory and destination file.", details, ErrorInfo(e))
+				if code := ErrorCode(e); code != "" && code != "VALIDATION_FAILED" {
+					details.With(ErrorInfo(e))
+				}
+				return nil, Issue("DESTINATION_CHANGED", stage, "No file was sent. Check the directory and destination file.", details)
 			}
 			details["reused"] = nil
 			if stage != "mkdir" {

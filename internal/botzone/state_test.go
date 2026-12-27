@@ -105,6 +105,13 @@ func TestPreview(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+func TestUnconfirmedValidation(t *testing.T) {
+	err := Invalid("Unable to parse the verification response.")
+	if Report(err)["error_code"] != "VALIDATION_FAILED" || ErrorInfo(err)["error_code"] != "WRITE_UNKNOWN" {
+		t.Fatal(Report(err), ErrorInfo(err))
+	}
+}
+
 func TestFormResponses(t *testing.T) {
 	for _, s := range []string{`{"success":true}`, `<html><body><pre>{&quot;success&quot;:true}</pre></body></html>`} {
 		if _, e := formResult([]byte(s)); e != nil {
