@@ -2,12 +2,10 @@ package auth
 
 import (
 	"bytes"
-
 	"net/http"
 	"net/url"
 	"os"
 	"runtime"
-
 	"testing"
 
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
@@ -15,70 +13,70 @@ import (
 )
 
 func TestSession(t *testing.T) {
-	c := testsite.Offline(t, nil)
-	c.Cookie = ""
-	if _, e := c.Credentials(); bz.ErrorCode(e) != "AUTH_REQUIRED" {
-		t.Fatal(e)
+	client := testsite.Offline(t, nil)
+	client.Cookie = ""
+	if _, err := client.Credentials(); bz.ErrorCode(err) != "AUTH_REQUIRED" {
+		t.Fatal(err)
 	}
-	if _, e := c.AccountDirectory("bot", testsite.Account); e != nil {
-		t.Fatal(e)
+	if _, err := client.AccountDirectory("bot", testsite.Account); err != nil {
+		t.Fatal(err)
 	}
-	p := c.SessionFile()
-	if e := bz.SaveProtected(p, []byte("sid=demo")); e != nil {
-		t.Fatal(e)
+	path := client.SessionFile()
+	if err := bz.SaveProtected(path, []byte("sid=demo")); err != nil {
+		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(p); runtime.GOOS == "windows" && bytes.Contains(data, []byte("demo")) {
+	if data, _ := os.ReadFile(path); runtime.GOOS == "windows" && bytes.Contains(data, []byte("demo")) {
 		t.Fatal("DPAPI was not used")
 	}
-	if v, e := c.Credentials(); v != "sid=demo" || e != nil {
-		t.Fatal(e)
+	if cookie, err := client.Credentials(); cookie != "sid=demo" || err != nil {
+		t.Fatal(err)
 	}
-	c.Cookie = ""
+	client.Cookie = ""
 	t.Setenv("BOTZONE_COOKIE", "sid=external")
-	if v, e := c.Credentials(); v != "sid=external" || e != nil {
-		t.Fatal(e)
+	if cookie, err := client.Credentials(); cookie != "sid=external" || err != nil {
+		t.Fatal(err)
 	}
-	if v, e := Status(c, true); e != nil || v["external"] != true || v["saved"] != false {
-		t.Fatal(v, e)
+	if status, err := Status(client, true); err != nil || status["external"] != true || status["saved"] != false {
+		t.Fatal(status, err)
 	}
-	if _, e := os.Stat(p); !os.IsNotExist(e) {
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("logout failed")
 	}
-	if e := os.WriteFile(p, make([]byte, 70000), 0600); e != nil {
-		t.Fatal(e)
+	if err := os.WriteFile(path, make([]byte, 70000), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if _, e := bz.ReadSecret(p); e == nil {
+	if _, err := bz.ReadSecret(path); err == nil {
 		t.Fatal("oversized secret")
 	}
 	if runtime.GOOS == "windows" {
 		t.Setenv("LOCALAPPDATA", "C:\\#!Sandbox.TEST")
-		if o, e := Status(c, false); e != nil || o["profile_redirected"] != true {
-			t.Fatal(o, e)
+		if status, err := Status(client, false); err != nil || status["profile_redirected"] != true {
+			t.Fatal(status, err)
 		}
-		if _, e := Status(c, true); bz.ErrorCode(e) != "WINDOWS_PROFILE_REDIRECTED" {
-			t.Fatal(e)
+		if _, err := Status(client, true); bz.ErrorCode(err) != "WINDOWS_PROFILE_REDIRECTED" {
+			t.Fatal(err)
 		}
-		if _, e := c.AccountDirectory("bot", testsite.Account); bz.ErrorCode(e) != "WINDOWS_PROFILE_REDIRECTED" {
-			t.Fatal(e)
+		if _, err := client.AccountDirectory("bot", testsite.Account); bz.ErrorCode(err) != "WINDOWS_PROFILE_REDIRECTED" {
+			t.Fatal(err)
 		}
 	} else {
-		if e := os.Chmod(p, 0644); e != nil {
-			t.Fatal(e)
+		if err := os.Chmod(path, 0644); err != nil {
+			t.Fatal(err)
 		}
-		if _, e := bz.ReadSecret(p); e == nil {
+		if _, err := bz.ReadSecret(path); err == nil {
 			t.Fatal("permissive credentials")
 		}
-		if e := os.Chmod(c.Home, 0775); e != nil {
-			t.Fatal(e)
+		if err := os.Chmod(client.Home, 0775); err != nil {
+			t.Fatal(err)
 		}
-		if e := bz.SaveProtected(p, []byte("demo")); e == nil {
+		if err := bz.SaveProtected(path, []byte("demo")); err == nil {
 			t.Fatal("permissive directory")
 		}
 	}
 }
 
 func TestLoginAndIdentity(t *testing.T) {
-	c := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
+	client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path == "/login" {
 			if r.Header.Get("Cookie") != "" {
 				t.Fatal("login must not use stored credentials")
@@ -92,22 +90,47 @@ func TestLoginAndIdentity(t *testing.T) {
 		}
 		return testsite.Response(200, testsite.ListingHTML()), nil
 	})
-	info, e := Login(c, "example@example.invalid", "synthetic")
-	if e != nil || info["account_id"] != testsite.Account {
-		t.Fatal(info, e)
+	info, err := Login(client, "example@example.invalid", "synthetic")
+	if err != nil || info["account_id"] != testsite.Account {
+		t.Fatal(info, err)
 	}
-	if _, _, e := c.Listing(testsite.Other); e == nil {
+	if _, _, err := client.Listing(testsite.Other); err == nil {
 		t.Fatal("account mismatch")
 	}
-	if _, e := bz.Account(testsite.ListingHTML() + "<a href='/user/" + testsite.Other + "'>x</a>"); e == nil {
+	if _, err := bz.Account(testsite.ListingHTML() + "<a href='/user/" + testsite.Other + "'>x</a>"); err == nil {
 		t.Fatal("ambiguous identity")
 	}
-	if _, e := bz.CheckCookie("x=y\r\nLocation: val"); e == nil {
+	if _, err := bz.CheckCookie("x=y\r\nLocation: val"); err == nil {
 		t.Fatal("invalid cookie")
 	}
-	for _, p := range []string{"//bad", "/a\\b", "/a#b", "bad", "/a\r\n"} {
-		if _, e := c.Post(p, url.Values{}); e == nil {
-			t.Fatal(p)
+	for _, path := range []string{"//bad", "/a\\b", "/a#b", "bad", "/a\r\n"} {
+		if _, err := client.Post(path, url.Values{}); err == nil {
+			t.Fatal(path)
 		}
+	}
+}
+
+func TestUnverifiedLoginPreservesSession(t *testing.T) {
+	client := testsite.Offline(t, func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/login" {
+			resp := testsite.Response(http.StatusOK, `{"success":1}`)
+			resp.Header.Add("Set-Cookie", "sid=new; Path=/; Secure")
+			return resp, nil
+		}
+		if req.URL.Path != "/mybots" || req.Header.Get("Cookie") != "sid=new" {
+			t.Fatal("expected account verification with the new cookie")
+		}
+		return testsite.Response(http.StatusUnauthorized, ""), nil
+	})
+	original := client.Cookie
+	if err := bz.SaveProtected(client.SessionFile(), []byte(original)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Login(client, "example@example.invalid", "synthetic"); bz.ErrorCode(err) != "AUTH_REQUIRED" {
+		t.Fatal(err)
+	}
+	saved, err := bz.ReadSecret(client.SessionFile())
+	if err != nil || string(saved) != original || client.Cookie != original {
+		t.Fatal("failed login replaced the previous session")
 	}
 }

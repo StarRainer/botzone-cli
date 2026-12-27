@@ -1,3 +1,4 @@
+// Package auth manages local sessions and verifies the signed-in Botzone account.
 package auth
 
 import (
@@ -9,37 +10,45 @@ import (
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 )
 
-func Status(c *bz.Client, logout bool) (bz.Object, error) {
-	p := c.SessionFile()
+// Status checks local session sources without making a request. Only Identity
+// can tell whether Botzone accepts the credentials.
+func Status(client *bz.Client, logout bool) (bz.Object, error) {
+	path := client.SessionFile()
 	if logout {
-		if e := c.Persistent(); e != nil {
-			return nil, e
+		if err := client.Persistent(); err != nil {
+			return nil, err
 		}
-		if e := bz.RemoveFile(p); e != nil {
-			return nil, e
+		if err := bz.RemoveFile(path); err != nil {
+			return nil, err
 		}
-		c.Cookie = ""
+		client.Cookie = ""
 	}
-	f, e := os.Lstat(p)
+	info, err := os.Lstat(path)
 	_, external := os.LookupEnv("BOTZONE_COOKIE")
-	o := bz.Object{"saved": c.Home != "" && e == nil && f.Mode().IsRegular(), "external": external, "authenticated": nil}
+	status := bz.Object{
+		"saved":         client.Home != "" && err == nil && info.Mode().IsRegular(),
+		"external":      external,
+		"authenticated": nil,
+	}
 	if !logout {
-		o["profile_redirected"] = bz.Redirected()
+		status["profile_redirected"] = bz.Redirected()
 	}
-	return o, nil
+	return status, nil
 }
 
-func Identity(c *bz.Client) (bz.Object, error) {
-	_, id, e := c.Listing("")
-	if e != nil {
-		return nil, e
+func Identity(client *bz.Client) (bz.Object, error) {
+	_, accountID, err := client.Listing("")
+	if err != nil {
+		return nil, err
 	}
-	return bz.Object{"authenticated": true, "account_id": id}, nil
+	return bz.Object{"authenticated": true, "account_id": accountID}, nil
 }
 
-func Login(c *bz.Client, email, password string) (bz.Object, error) {
-	if e := c.Persistent(); e != nil {
-		return nil, e
+// Login verifies the new session against the Bot listing before replacing
+// either the saved session or the one in use by the caller.
+func Login(client *bz.Client, email, password string) (bz.Object, error) {
+	if err := client.Persistent(); err != nil {
+		return nil, err
 	}
 	if _, external := os.LookupEnv("BOTZONE_COOKIE"); external {
 		return nil, bz.Invalid("BOTZONE_COOKIE takes precedence. Unset it in this terminal before signing in.")
@@ -48,34 +57,45 @@ func Login(c *bz.Client, email, password string) (bz.Object, error) {
 		return nil, bz.AuthRequired("authenticate")
 	}
 	form := url.Values{"email": {email}, "password": {password}}
-	r, err := c.Exchange(bz.Request{Path: "/login", Data: []byte(form.Encode()), Login: true})
+	resp, err := client.Exchange(bz.Request{
+		Path:  "/login",
+		Data:  []byte(form.Encode()),
+		Login: true,
+	})
 	if err != nil {
 		return nil, err
 	}
-	data, err := bz.ParseObject(r.Body)
-	if err != nil || data["success"] != true && data.Int("success") != 1 {
+	data, err := bz.ParseObject(resp.Body)
+	if err != nil || (data["success"] != true && data.Int("success") != 1) {
 		return nil, bz.AuthRequired("authenticate")
 	}
+	cookie, err := sessionCookie(resp.Header)
+	if err != nil {
+		return nil, err
+	}
+
+	probe := *client
+	probe.Cookie = cookie
+	identity, err := Identity(&probe)
+	if err != nil {
+		return nil, err
+	}
+	if err := bz.SaveProtected(client.SessionFile(), []byte(cookie)); err != nil {
+		return nil, err
+	}
+	client.Cookie = cookie
+	return identity, nil
+}
+
+// sessionCookie lets the cookie jar apply domain, path and expiry rules.
+// Only cookies that would be sent to /mybots can identify the account.
+func sessionCookie(header http.Header) (string, error) {
 	jar, _ := cookiejar.New(nil)
 	loginURL, _ := url.Parse(bz.Site + "/login")
-	jar.SetCookies(loginURL, (&http.Response{Header: r.Header}).Cookies())
+	jar.SetCookies(loginURL, (&http.Response{Header: header}).Cookies())
 	req, _ := http.NewRequest(http.MethodGet, bz.Site+"/mybots", nil)
 	for _, cookie := range jar.Cookies(req.URL) {
 		req.AddCookie(cookie)
 	}
-	cookie, e := bz.CheckCookie(req.Header.Get("Cookie"))
-	if e != nil {
-		return nil, e
-	}
-	probe := *c
-	probe.Cookie = cookie
-	identity, e := Identity(&probe)
-	if e != nil {
-		return nil, e
-	}
-	if e = bz.SaveProtected(c.SessionFile(), []byte(cookie)); e != nil {
-		return nil, e
-	}
-	c.Cookie = cookie
-	return identity, nil
+	return bz.CheckCookie(req.Header.Get("Cookie"))
 }

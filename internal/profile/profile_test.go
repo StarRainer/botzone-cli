@@ -14,16 +14,23 @@ import (
 	"testing"
 
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
+	"github.com/StarRainer/botzone-cli/internal/fileio"
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
-func card(uid, name string) string {
-	return fmt.Sprintf(`<div itemtype="https://schema.org/Person"><div><img src="/avatar/%s.png"><a href="/account/%s"><span itemprop="name">%s</span></a><span class="label">4 级</span><small itemprop="birthDate" datetime="2025"></small></div></div><span itemprop="name">other</span>`, uid, uid, name)
+func card(accountID, name string) string {
+	return fmt.Sprintf(
+		`<div itemtype="https://schema.org/Person"><div>`+
+			`<img src="/avatar/%s.png"><a href="/account/%s"><span itemprop="name">%s</span></a>`+
+			`<span class="label">4 级</span><small itemprop="birthDate" datetime="2025"></small>`+
+			`</div></div><span itemprop="name">other</span>`,
+		accountID, accountID, name,
+	)
 }
 
 func TestProfile(t *testing.T) {
 	src := card(testsite.Account, "原账号")
-	c := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
+	client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path == "/mybots" {
 			return testsite.Response(200, testsite.ListingHTML()), nil
 		}
@@ -32,12 +39,18 @@ func TestProfile(t *testing.T) {
 		}
 		return testsite.Response(200, src), nil
 	})
-	if v, e := Info(c, ""); e != nil || v["level"] != 4 || v["created_at"] != "2025" || v["nickname"] != "原账号" {
-		t.Fatal(v, e)
+	if v, err := Info(client, ""); err != nil || v["level"] != 4 || v["created_at"] != "2025" || v["nickname"] != "原账号" {
+		t.Fatal(v, err)
 	}
-	for _, s := range []string{"", src + src, card(testsite.Other, "Other"), strings.Replace(src, "/avatar/", "/bad/", 1), strings.TrimSuffix(src, "</div></div><span itemprop=\"name\">other</span>")} {
+	for _, s := range []string{
+		"",
+		src + src,
+		card(testsite.Other, "Other"),
+		strings.Replace(src, "/avatar/", "/bad/", 1),
+		strings.TrimSuffix(src, `</div></div><span itemprop="name">other</span>`),
+	} {
 		src = s
-		if _, e := Info(c, testsite.Account); e == nil {
+		if _, err := Info(client, testsite.Account); err == nil {
 			t.Fatal("unbound identity", s)
 		}
 	}
@@ -51,7 +64,7 @@ func TestProfileUpdate(t *testing.T) {
 			if scenario == "nochange" {
 				name = "updated"
 			}
-			c := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
+			client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
 				switch r.URL.Path {
 				case "/mybots":
 					return testsite.Response(200, testsite.ListingHTML()), nil
@@ -80,41 +93,43 @@ func TestProfileUpdate(t *testing.T) {
 				t.Fatal("unknown endpoint")
 				return nil, nil
 			})
-			edit := func(uid string) (bz.Object, error) { return Edit(c, "nickname", "updated", uid) }
-			if _, e := edit(testsite.Account); bz.ErrorCode(e) != "PREVIEW_REQUIRED" {
-				t.Fatal(e)
+			edit := func(accountID string) (bz.Object, error) {
+				return Edit(client, "nickname", "updated", accountID)
 			}
-			if v, e := edit(""); v["dry_run"] != true || e != nil || posts != 0 {
-				t.Fatal(v, e)
+			if _, err := edit(testsite.Account); bz.ErrorCode(err) != "PREVIEW_REQUIRED" {
+				t.Fatal(err)
+			}
+			if v, err := edit(""); v["dry_run"] != true || err != nil || posts != 0 {
+				t.Fatal(v, err)
 			}
 			if scenario == "changed" {
 				name = "different"
 			}
-			v, e := edit(testsite.Account)
+			v, err := edit(testsite.Account)
 			switch scenario {
 			case "rejected":
-				if bz.ErrorCode(e) != "REJECTED" {
-					t.Fatal(e)
+				if bz.ErrorCode(err) != "REJECTED" {
+					t.Fatal(err)
 				}
 			case "lost":
-				if bz.ErrorCode(e) != "WRITE_UNKNOWN" {
-					t.Fatal(e)
+				if bz.ErrorCode(err) != "WRITE_UNKNOWN" {
+					t.Fatal(err)
 				}
 			case "changed":
-				if e == nil || posts > 0 {
+				if err == nil || posts > 0 {
 					t.Fatal("changed state")
 				}
 			case "limited":
-				if bz.ErrorCode(e) != "RATE_LIMITED" || bz.Report(e)["phase"] != "verify" {
-					t.Fatal(e)
+				if bz.ErrorCode(err) != "RATE_LIMITED" || bz.Report(err)["phase"] != "verify" {
+					t.Fatal(err)
 				}
 			case "nochange":
-				if e != nil || posts != 0 || v["changed"] != false {
-					t.Fatal(v, e)
+				if err != nil || posts != 0 || v["changed"] != false {
+					t.Fatal(v, err)
 				}
 			default:
-				if e != nil || posts != 1 || v["verification"] != "nickname" || v["acknowledged"] != (scenario == "normal") {
-					t.Fatal(v, e)
+				if err != nil || posts != 1 || v["verification"] != "nickname" || v["acknowledged"] != (scenario == "normal") {
+					t.Fatal(v, err)
 				}
 			}
 			if posts > 1 {
@@ -133,16 +148,47 @@ func TestPicture(t *testing.T) {
 		} else {
 			jpeg.Encode(&buf, img, nil)
 		}
-		p := filepath.Join(t.TempDir(), "input")
-		os.WriteFile(p, buf.Bytes(), 0600)
-		if v, _, e := picture(p); e != nil || v["format"] != ext || v["width"] != 5 {
-			t.Fatal(v, e)
+		path := filepath.Join(t.TempDir(), "input")
+		os.WriteFile(path, buf.Bytes(), 0600)
+		if v, _, err := picture(path); err != nil || v["format"] != ext || v["width"] != 5 {
+			t.Fatal(v, err)
 		}
-		if _, _, _, e := imageSize(buf.Bytes()[:buf.Len()-1]); e == nil {
+		if _, _, _, err := imageSize(buf.Bytes()[:buf.Len()-1]); err == nil {
 			t.Fatal("accepted truncated image")
 		}
 	}
-	if _, e := Edit(testsite.Offline(t, nil), "nickname", "1bad", ""); e == nil {
+	if _, err := Edit(testsite.Offline(t, nil), "nickname", "1bad", ""); err == nil {
 		t.Fatal("invalid nickname")
+	}
+}
+
+func TestAvatarVerificationAfterLostReply(t *testing.T) {
+	var imageData bytes.Buffer
+	if err := png.Encode(&imageData, image.NewRGBA(image.Rect(0, 0, 5, 5))); err != nil {
+		t.Fatal(err)
+	}
+	client := testsite.Offline(t, func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodGet || req.URL.Path != "/avatar/"+testsite.Account+".png" {
+			t.Fatal("verification should only read the public avatar")
+		}
+		return testsite.Response(http.StatusOK, imageData.String()), nil
+	})
+	plan := bz.Object{
+		"account_id": testsite.Account,
+		"field":      "avatar",
+		"before":     fileio.Digest([]byte("old")),
+		"after":      fileio.Metadata([]byte("different upload")),
+	}
+
+	lost := bz.Uncertain("missing response")
+	if _, err := verifyEdit(client, plan.Clone(), lost); bz.ErrorCode(err) != "WRITE_UNKNOWN" {
+		t.Fatalf("different bytes without acknowledgement: %v", err)
+	}
+	if result, err := verifyEdit(client, plan.Clone(), nil); err != nil || result["verification"] != "avatar_changed" {
+		t.Fatalf("acknowledged change: %v, %v", result, err)
+	}
+	plan["after"] = fileio.Metadata(imageData.Bytes())
+	if result, err := verifyEdit(client, plan.Clone(), lost); err != nil || result["verification"] != "exact_bytes" {
+		t.Fatalf("matching bytes: %v, %v", result, err)
 	}
 }
