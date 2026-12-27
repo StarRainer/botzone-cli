@@ -76,7 +76,11 @@ func Receipt(data, plan bz.Object) bz.Object {
 	}
 
 	if _, present := bot["versions"]; present {
-		ids := receiptVersionIDs(bot.List("versions"), plan)
+		botID := plan.String("bot_id")
+		if botID == "" {
+			botID = result.String("response_id")
+		}
+		ids := receiptVersionIDs(bot.List("versions"), plan, botID)
 		if len(ids) == 0 {
 			markConflict()
 			return result
@@ -90,12 +94,15 @@ func Receipt(data, plan bz.Object) bz.Object {
 		}
 		recordID("version_id", ids[len(ids)-1], plan["version_id"])
 	}
+	if id := result.String("version_id"); id != "" && (id == plan.String("bot_id") || id == result.String("response_id")) {
+		markConflict()
+	}
 	return result
 }
 
 // receiptVersionIDs returns version IDs in server order, or nil if the history has
 // the wrong length, repeated IDs or inconsistent version numbers.
-func receiptVersionIDs(items []any, plan bz.Object) []string {
+func receiptVersionIDs(items []any, plan bz.Object, botID string) []string {
 	count := plan.Int("version_count")
 	if count == 0 {
 		// Botzone numbers versions from zero. A release plan names the new version.
@@ -108,17 +115,15 @@ func receiptVersionIDs(items []any, plan bz.Object) []string {
 		return nil
 	}
 	ids := make([]string, 0, count)
-	seen := map[string]bool{}
 	for index, item := range items {
 		id, _ := identifier(item).(string)
-		if !bz.ValidID(id) || seen[id] {
-			return nil
-		}
 		if order, present := bz.AsObject(item)["ver"]; present && !bz.Same(order, index) {
 			return nil
 		}
 		ids = append(ids, id)
-		seen[id] = true
+	}
+	if !bz.ValidVersionIDs(botID, ids) {
+		return nil
 	}
 	return ids
 }

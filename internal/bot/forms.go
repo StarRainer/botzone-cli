@@ -1,4 +1,3 @@
-// Package bot previews, submits and reconciles changes to a user's Bots.
 package bot
 
 import (
@@ -12,76 +11,7 @@ import (
 	"golang.org/x/text/cases"
 
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
-	ops "github.com/StarRainer/botzone-cli/internal/operations"
-	opstate "github.com/StarRainer/botzone-cli/internal/state"
 )
-
-// Request carries the arguments for a Bot preview, submission or recovery.
-// A nil Description preserves the existing or default description.
-type Request struct {
-	Action      string
-	BotID       string
-	Game        string
-	Name        string
-	Language    string
-	Protocol    string
-	Source      string
-	OperationID string
-	Field       string
-	Value       string
-	Description *string
-	Public      bool
-	Persistent  bool
-	opstate.WriteOptions
-}
-
-var settingValues = map[string][2]string{
-	"protocol":   {"json", "simple"},
-	"visibility": {"private", "public"},
-	"persistent": {"off", "on"},
-}
-
-// settingValue validates an edit argument and converts switch labels to the booleans
-// stored in the preview. Descriptions retain their text after trimming.
-func settingValue(field, text string) (any, error) {
-	if field == "description" {
-		v := strings.TrimSpace(text)
-		if v == "" || utf8.RuneCountInString(v) > 100 || strings.ContainsRune(v, 0) {
-			return nil, bz.Invalid("The description must be 1 to 100 characters long.")
-		}
-		return v, nil
-	}
-	opts, ok := settingValues[field]
-	if !ok || text != opts[0] && text != opts[1] {
-		return nil, bz.Invalid("Invalid Bot setting. Use on/off, simple/json or public/private.")
-	}
-	return text == opts[1], nil
-}
-
-// settingArgument converts a saved setting back to the CLI spelling needed to
-// reconstruct an edit for reconciliation.
-func settingArgument(field string, settings bz.Object) string {
-	if field == "description" {
-		return settings.String("description")
-	}
-	if settings[ops.SettingKeys[field]] == true {
-		return settingValues[field][1]
-	}
-	return settingValues[field][0]
-}
-
-// matching returns the IDs of Bots in one game whose names match under Unicode case
-// folding. Callers use all matches to detect ambiguity.
-func matching(bots []bz.Object, gameID, name string) []string {
-	matches := []string{}
-	fold := cases.Fold()
-	for _, bot := range bots {
-		if bot["game_id"] == gameID && fold.String(bot.String("name")) == fold.String(name) {
-			matches = append(matches, bot.String("bot_id"))
-		}
-	}
-	return matches
-}
 
 type gameOption struct {
 	id     string
@@ -115,10 +45,102 @@ var required = []string{
 
 var compilerRE = regexp.MustCompile(`^[A-Za-z0-9_+-]{1,16}$`)
 
-// parseControls reads creation and edit controls separately so one form cannot supply
-// a missing field on the other. It also records which Bots have a removal control.
+// botListItem ties a single Bot row to its own deletion control.
+type botListItem struct {
+	ids     []string
+	buttons []bool
+}
+
+// formParser keeps the current select and option inside the owning form.
+type formParser struct {
+	controls
+	items    []botListItem
+	selected string
+	option   gameOption
+}
+
+// readListToken tracks list item boundaries independently from form boundaries.
+func (p *formParser) readListToken(tag string, attrs bz.Attrs) {
+	if attrs["id"] == "games" {
+		p.hasGames = true
+	}
+	switch tag {
+	case "li":
+		p.items = append(p.items, botListItem{})
+	case "/li":
+		if len(p.items) == 0 {
+			return
+		}
+		last := p.items[len(p.items)-1]
+		p.items = p.items[:len(p.items)-1]
+		if len(last.ids) == 1 && slices.Equal(last.buttons, []bool{true}) {
+			p.removable[last.ids[0]] = true
+		}
+	case "a":
+		id := attrs["data-botid"]
+		if id != "" {
+			p.listed = append(p.listed, id)
+		}
+		if len(p.items) == 0 {
+			return
+		}
+		item := &p.items[len(p.items)-1]
+		if id != "" {
+			item.ids = append(item.ids, id)
+		}
+		if attrs["name"] == "btnRemoveBot" {
+			enabled := !attrs.Has("disabled") && attrs["aria-disabled"] != "true" && !attrs.Class("disabled")
+			item.buttons = append(item.buttons, enabled)
+		}
+	}
+}
+
+// readCreationToken collects fields, compiler IDs and game capabilities.
+func (p *formParser) readCreationToken(tag string, attrs bz.Attrs, text string) error {
+	name := attrs["name"]
+	if tag == "input" || tag == "textarea" || tag == "select" {
+		p.fields[name] = true
+		if _, isSwitch := bz.Switches[name]; isSwitch {
+			if p.toggles[name] != nil || tag != "input" {
+				return bz.Invalid("Unexpected checkbox controls on the creation form.")
+			}
+			p.toggles[name] = attrs
+		} else if slices.Contains(required, name) && attrs.Has("disabled") {
+			p.disabled[name] = true
+		}
+	}
+	switch tag {
+	case "select":
+		p.selected = name
+	case "/select":
+		p.selected = ""
+		p.option = gameOption{}
+	case "option":
+		p.option = gameOption{}
+		if attrs.Has("disabled") {
+			return nil
+		}
+		if p.selected == "game" && bz.ValidID(attrs["value"]) {
+			p.option = gameOption{id: attrs["value"], simple: attrs["data-enable-simpleio"] == "true"}
+		}
+		if p.selected == "extension" && compilerRE.MatchString(attrs["value"]) {
+			p.compilers[attrs["value"]] = true
+		}
+	case "/option":
+		p.option = gameOption{}
+	case "":
+		if p.option.id != "" && strings.TrimSpace(text) != "" {
+			game := cases.Fold().String(strings.TrimSpace(text))
+			p.games[game] = append(p.games[game], p.option)
+		}
+	}
+	return nil
+}
+
+// parseControls requires each Bot form to have a unique, closed scope. Two
+// incomplete forms must never combine into an apparently valid submission.
 func parseControls(src string) (controls, error) {
-	f := controls{
+	p := formParser{controls: controls{
 		fields:    map[string]bool{},
 		disabled:  map[string]bool{},
 		compilers: map[string]bool{},
@@ -126,105 +148,59 @@ func parseControls(src string) (controls, error) {
 		toggles:   map[string]bz.Attrs{},
 		edit:      map[string]bz.Attrs{},
 		games:     map[string][]gameOption{},
-	}
-	type listItem struct {
-		ids     []string
-		buttons []bool
-	}
-	var items []listItem
-	var form, selected string
-	var option gameOption
+	}}
+	var form string
+	var inForm bool
+	seen := map[string]bool{}
 	var err error
-	bz.FormTokens(src, func(tag string, attrs bz.Attrs, text string) {
+	tokenErr := bz.FormTokens(src, func(tag string, attrs bz.Attrs, text string) {
 		if err != nil {
 			return
 		}
-		name := attrs["name"]
+		p.readListToken(tag, attrs)
 		switch tag {
 		case "form":
-			form = attrs["id"]
+			id := attrs["id"]
+			if inForm || seen[id] {
+				err = bz.Invalid("Nested or duplicate Bot forms. Check the page structure.")
+				return
+			}
+			inForm, form = true, id
+			if id == "frmModifyBot" || id == "frmCreateBot" {
+				seen[id] = true
+			}
+			return
 		case "/form":
-			form = ""
-			selected = ""
-			option = gameOption{}
-		case "li":
-			items = append(items, listItem{})
-		case "/li":
-			if len(items) > 0 {
-				last := items[len(items)-1]
-				items = items[:len(items)-1]
-				if len(last.ids) == 1 && slices.Equal(last.buttons, []bool{true}) {
-					f.removable[last.ids[0]] = true
-				}
-			}
-		case "a":
-			if id := attrs["data-botid"]; id != "" {
-				f.listed = append(f.listed, id)
-				if len(items) > 0 {
-					last := &items[len(items)-1]
-					last.ids = append(last.ids, id)
-				}
-			}
-			if len(items) > 0 && name == "btnRemoveBot" {
-				last := &items[len(items)-1]
-				last.buttons = append(last.buttons, !attrs.Has("disabled") && attrs["aria-disabled"] != "true" && !attrs.Class("disabled"))
-			}
+			inForm, form = false, ""
+			return
 		}
-		if attrs["id"] == "games" {
-			f.hasGames = true
-		}
-		if form == "frmModifyBot" && (tag == "input" || tag == "textarea") && name != "" {
-			if f.edit[name] != nil {
+		switch form {
+		case "frmModifyBot":
+			name := attrs["name"]
+			if name == "" || tag != "input" && tag != "textarea" {
+				return
+			}
+			if p.edit[name] != nil {
 				err = bz.Invalid("Duplicate field on the edit form.")
 				return
 			}
 			attrs["tag"] = tag
-			f.edit[name] = attrs
-		}
-		if form != "frmCreateBot" {
-			return
-		}
-		if tag == "input" || tag == "textarea" || tag == "select" {
-			f.fields[name] = true
-			if _, isSwitch := bz.Switches[name]; isSwitch {
-				if f.toggles[name] != nil || tag != "input" {
-					err = bz.Invalid("Unexpected checkbox controls on the creation form.")
-					return
-				}
-				f.toggles[name] = attrs
-			} else if slices.Contains(required, name) && attrs.Has("disabled") {
-				f.disabled[name] = true
-			}
-		}
-		switch tag {
-		case "select":
-			selected = name
-		case "/select":
-			selected = ""
-		case "option":
-			option = gameOption{}
-			if !attrs.Has("disabled") {
-				if selected == "game" && bz.ValidID(attrs["value"]) {
-					option = gameOption{
-						attrs["value"],
-						attrs["data-enable-simpleio"] == "true",
-					}
-				}
-				if selected == "extension" && compilerRE.MatchString(attrs["value"]) {
-					f.compilers[attrs["value"]] = true
-				}
-			}
-		case "/option":
-			option = gameOption{}
-		case "":
-			if option.id != "" && strings.TrimSpace(text) != "" {
-				name := cases.Fold().String(strings.TrimSpace(text))
-				f.games[name] = append(f.games[name], option)
-			}
+			p.edit[name] = attrs
+		case "frmCreateBot":
+			err = p.readCreationToken(tag, attrs, text)
 		}
 	})
-	f.unclosed = len(items) > 0
-	return f, err
+	if tokenErr != nil {
+		return controls{}, tokenErr
+	}
+	if err != nil {
+		return controls{}, err
+	}
+	if form == "frmModifyBot" || form == "frmCreateBot" {
+		return controls{}, bz.Invalid("Unclosed Bot form. Check the page structure.")
+	}
+	p.unclosed = len(p.items) > 0
+	return p.controls, nil
 }
 
 // complete reports whether every required creation field was found.
@@ -355,25 +331,4 @@ func editForm(plan bz.Object) (url.Values, error) {
 	fields.Set("botid", plan.String("bot_id"))
 	fields.Set("description", settings.String("description"))
 	return fields, nil
-}
-
-// switched selects the three checkbox values reported with a verified release.
-func switched(o bz.Object) bz.Object { return bz.Subset(o, "simple_io", "persistent", "open_source") }
-
-// settings collects the editable switches and description so a change to one field
-// can preserve the others.
-func settings(o bz.Object) bz.Object {
-	return bz.Subset(o, "simple_io", "persistent", "open_source", "description")
-}
-
-// receiptConflict returns the error code and warning for a conflicting write receipt.
-// Unexpected public access takes priority over a target mismatch.
-func receiptConflict(state bz.Object) (string, string) {
-	if bz.Truth(state["visibility_conflict"]) {
-		return "VISIBILITY_CONFLICT", "The receipt shows public source code. Verify visibility immediately."
-	}
-	if bz.Truth(state["receipt_conflict"]) {
-		return "TARGET_CONFLICT", "The platform receipt conflicts with the target. Check it manually."
-	}
-	return "", ""
 }

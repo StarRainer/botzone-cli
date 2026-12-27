@@ -49,7 +49,7 @@ func List(client *bz.Client, scope, target string, count, version int, before st
 		if lookupErr != nil {
 			return nil, lookupErr
 		}
-		if version >= len(query.Versions(details)) {
+		if version >= len(query.VersionRows(details)) {
 			return nil, bz.Issue("USAGE", "validate", "This Bot has no such version.")
 		}
 		// Bot matches are filtered locally from pages of the whole game.

@@ -13,6 +13,8 @@ import (
 	opstate "github.com/StarRainer/botzone-cli/internal/state"
 )
 
+// PendingLadder identifies the sole unresolved challenge or membership change
+// for an account. Record is the saved plan or latest challenge event.
 type PendingLadder struct {
 	Action, BotID string
 	Record        bz.Object
@@ -148,9 +150,9 @@ func validTransition(previous, next bz.Object) bool {
 
 var RequestID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// Unresolved checks the account's challenge log and join/leave record together.
+// UnresolvedLadder checks the account's challenge log and join/leave record together.
 // More than one outstanding operation makes automatic recovery ambiguous.
-func Unresolved(dir, accountID string) (*PendingLadder, error) {
+func UnresolvedLadder(dir, accountID string) (*PendingLadder, error) {
 	latest, err := Records(dir)
 	if err != nil {
 		return nil, err
@@ -196,7 +198,7 @@ func Unresolved(dir, accountID string) (*PendingLadder, error) {
 // validSwitch checks the Bot and version recorded before a ladder change. A join
 // starts unranked and a leave must identify the currently ranked version.
 func validSwitch(plan bz.Object) bool {
-	if !bz.HasSettings(plan) || !bz.ValidID(plan.String("bot_id")) ||
+	if !hasV1Settings(plan) || !bz.ValidID(plan.String("bot_id")) ||
 		!bz.ValidID(plan.String("version_id")) || !bz.ValidID(plan.String("game_id")) {
 		return false
 	}
@@ -221,9 +223,9 @@ func validSwitch(plan bz.Object) bool {
 	}
 }
 
-// Next returns the argument list for reconciling the pending action
+// ReconcileArgs returns the argument list for reconciling the pending action
 // without submitting it again.
-func (p *PendingLadder) Next() []string {
+func (p *PendingLadder) ReconcileArgs() []string {
 	return []string{"botzone", "ladder", p.Action, p.BotID, "--reconcile"}
 }
 
@@ -232,7 +234,7 @@ func (p *PendingLadder) Next() []string {
 func (p *PendingLadder) Problem() error {
 	return bz.Uncertain(
 		"A ladder operation is pending. Verify the original result. Do not resubmit.",
-		bz.Object{"phase": "preflight", "error_code": "PENDING_OPERATION", "next_command": p.Next()},
+		bz.Object{"phase": "preflight", "error_code": "PENDING_OPERATION", "next_command": p.ReconcileArgs()},
 	)
 }
 
@@ -243,7 +245,7 @@ func CheckLadder(client *bz.Client, accountID, botID string) error {
 	if err != nil || botID == "" {
 		return err
 	}
-	pending, err := Unresolved(dir, accountID)
+	pending, err := UnresolvedLadder(dir, accountID)
 	if err != nil {
 		return err
 	}

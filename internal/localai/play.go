@@ -47,7 +47,7 @@ func lineup(c *bz.Client, game bz.Object, players []string) ([]bz.Object, error)
 			bot := bots[id]
 			if bot == nil {
 				var err error
-				bot, err = query.Public(c, id, false)
+				bot, err = query.Public(c, id)
 				if err != nil {
 					return nil, err
 				}

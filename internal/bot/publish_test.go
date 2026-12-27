@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -223,8 +224,19 @@ func TestReleaseConflict(t *testing.T) {
 			if kind == "visibility" && bz.ErrorCode(err) != "VISIBILITY_CONFLICT" {
 				t.Fatal(err)
 			}
-			if kind == "source" && bz.ErrorCode(err) != "SOURCE_MISMATCH" {
-				t.Fatal(err)
+			if kind == "source" {
+				if bz.ErrorCode(err) != "SOURCE_MISMATCH" {
+					t.Fatal(err)
+				}
+				pending, err := Pending(c)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rows := pending.Objects("operations")
+				if len(rows) != 1 || rows[0]["error_code"] != "SOURCE_MISMATCH" ||
+					rows[0]["status"] != "conflict" || rows[0]["source_verified"] != false {
+					t.Fatal("missing source conflict in saved evidence", rows)
+				}
 			}
 			if kind == "rejected" && bz.ErrorCode(err) != "REJECTED" {
 				t.Fatal(err)
@@ -250,5 +262,29 @@ func TestPublicGuard(t *testing.T) {
 	q.ApplyAccountID = testsite.Account
 	if _, err = Release(c, q); err == nil || len(s.Posts) != 0 {
 		t.Fatal(err)
+	}
+}
+
+// TestPublishRequiresVerifiableHistory checks a change after preview. The
+// history must still be suitable for recovery before sending the new source.
+func TestPublishRequiresVerifiableHistory(t *testing.T) {
+	site, client := testsite.Bots(t)
+	site.Versions = []string{testsite.Other, testsite.Version}
+	request := Request{Action: "publish", BotID: site.ID, Source: newBot(t).Source}
+	if _, err := Release(client, request); err != nil {
+		t.Fatal(err)
+	}
+	site.Extra = func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/mybots/detail/"+site.ID {
+			return nil, nil
+		}
+		doc := testsite.BotDoc()
+		doc["bot"] = site.Detail()
+		doc.Map("bot").Objects("versions")[0]["disabled"] = 0
+		return testsite.Response(200, testsite.Encode(doc)), nil
+	}
+	request.ApplyAccountID = testsite.Account
+	if _, err := Release(client, request); err == nil || len(site.Posts) != 0 {
+		t.Fatal("published despite an unverifiable history", err, site.Posts)
 	}
 }

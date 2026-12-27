@@ -83,3 +83,41 @@ func TestChallengeReceiptBelongsToOneRequest(t *testing.T) {
 		t.Fatalf("accepted a match ID shared by two requests: %v", err)
 	}
 }
+
+// TestVersionHistories checks the three supported receipt shapes against the
+// stricter ID list stored with a pending Bot change.
+func TestVersionHistories(t *testing.T) {
+	settings := bz.Object{"simple_io": true, "persistent": false, "open_source": false}
+	plan := bz.Object{
+		"action": "delete", "bot_id": testsite.Bot, "version_count": 2,
+		"version_id": testsite.Version, "settings": settings,
+		"version_ids": []any{testsite.Other, testsite.Version},
+	}
+	if !validBotChange(plan) {
+		t.Fatal("rejected a complete journal")
+	}
+	for _, row := range []any{testsite.Version, bz.Object{"_id": testsite.Version}, bz.Object{"_id": testsite.Version, "ver": 1}} {
+		bot := bz.Object{"_id": testsite.Bot, "versions": []any{testsite.Other, row}}
+		if Receipt(bz.Object{"bot": bot}, plan)["receipt_conflict"] == true {
+			t.Fatalf("rejected version %v", row)
+		}
+	}
+	for _, ids := range [][]any{
+		{testsite.Bot, testsite.Version},
+		{testsite.Version, testsite.Version},
+		{testsite.Version, testsite.Other},
+	} {
+		if validBotChange(plan.Clone().With(bz.Object{"version_ids": ids})) {
+			t.Fatal("accepted invalid journal", ids)
+		}
+		bot := bz.Object{"_id": testsite.Bot, "versions": ids}
+		if Receipt(bz.Object{"bot": bot}, plan.Without("version_ids"))["receipt_conflict"] != true {
+			t.Fatal("accepted invalid receipt", ids)
+		}
+	}
+	create := bz.Object{"action": "create", "bot_id": nil, "expected_version": 0}
+	bot := bz.Object{"_id": testsite.Bot, "versions": []any{testsite.Bot}}
+	if Receipt(bz.Object{"bot": bot}, create)["receipt_conflict"] != true {
+		t.Fatal("creation reused a Bot ID as its first version")
+	}
+}

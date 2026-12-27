@@ -10,10 +10,21 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/bot/query"
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 	games "github.com/StarRainer/botzone-cli/internal/game"
-	matchdata "github.com/StarRainer/botzone-cli/internal/matches"
 )
 
 const pageSize = 30
+
+var ladderScoreRE = regexp.MustCompile(`^-?\d+(?:\.\d+)?$`)
+
+// parseLadderScore reads a displayed ladder rating. A match's exact game
+// scores are parsed separately when comparing a replay to its listing.
+func parseLadderScore(text string) (float64, bool) {
+	if !ladderScoreRE.MatchString(text) {
+		return 0, false
+	}
+	rating, err := strconv.ParseFloat(text, 64)
+	return rating, err == nil
+}
 
 var rankLocation = regexp.MustCompile("^(/game/ranklist/[a-f0-9]{24})(?:[?]page=([0-9]{1,7}))?#([a-f0-9]{24})$")
 
@@ -51,8 +62,12 @@ func leaders(rows []bz.Row, first int) ([]bz.Object, error) {
 		if len(cells) < 6 ||
 			row.Props[1] != "name" || row.Props[2] != "author" || row.Props[5] != "version" ||
 			cells[1] == "" || cells[2] == "" ||
-			!bz.ValidID(row.BotID) || !bz.ValidID(row.CopyID) || matchdata.ParseScore(cells[3]) == nil {
+			!bz.ValidID(row.BotID) || !bz.ValidID(row.CopyID) {
 			return nil, bz.Invalid("The leaderboard is missing columns or IDs. Stopped to avoid reporting incorrect results.")
+		}
+		score, ok := parseLadderScore(cells[3])
+		if !ok {
+			return nil, bz.Invalid("Invalid score on the leaderboard.")
 		}
 		rank, err := strconv.Atoi(cells[0])
 		if err != nil || rank != first+len(entries) {
@@ -66,7 +81,7 @@ func leaders(rows []bz.Row, first int) ([]bz.Object, error) {
 			"rank":        rank,
 			"name":        cells[1],
 			"author":      cells[2],
-			"score":       matchdata.ParseScore(cells[3]),
+			"score":       score,
 			"version":     version,
 			"author_id":   row.AuthorID,
 			"description": cells[4],
@@ -132,12 +147,10 @@ func Board(c *bz.Client, game string, start, end int) (bz.Object, error) {
 
 // Status checks which version is ranked against the Bot's version history.
 func Status(c *bz.Client, botID string) (bz.Object, error) {
-	info, err := query.Public(c, botID, true)
+	info, history, err := query.PublicWithHistory(c, botID)
 	if err != nil {
 		return nil, err
 	}
-	history := info["history"].([][]any)
-	delete(info, "history")
 	info.With(bz.Object{
 		"rank":              nil,
 		"ranked_version":    nil,
@@ -174,8 +187,9 @@ func Status(c *bz.Client, botID string) (bz.Object, error) {
 		if err != nil || row["author_id"] != info["author_id"] {
 			return nil, bz.Invalid("Leaderboard pages changed or the owner does not match. Query again later.")
 		}
+		// The copy button carries the ranked version ID, not the Bot ID.
 		version := row.Int("version")
-		if version < 0 || version >= len(history) || history[version][0] != row["copy_id"] {
+		if version < 0 || version >= len(history) || history[version].ID != row["copy_id"] {
 			return nil, bz.Invalid("The version IDs in the leaderboard and version history conflict. Query again.")
 		}
 		info.With(bz.Object{

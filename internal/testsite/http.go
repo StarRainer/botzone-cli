@@ -23,6 +23,7 @@ const (
 	Other   = "ffffffffffffffffffffffff"
 )
 
+// Transport intercepts a request without creating a network connection.
 type Transport func(*http.Request) (*http.Response, error)
 
 // RoundTrip forwards HTTP requests to the handler provided by the test.

@@ -69,11 +69,14 @@ func (c *Client) Sleep(delay time.Duration) error {
 	return c.Wait(c.Ctx, delay)
 }
 
+// Response keeps the bounded body and headers needed to check a download.
 type Response struct {
 	Body   []byte
 	Header http.Header
 }
 
+// Request describes a single exchange. Private requests carry a session,
+// while login requests establish one. Only a nil Data field selects GET.
 type Request struct {
 	Origin      string
 	Path        string

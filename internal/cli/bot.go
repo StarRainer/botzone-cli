@@ -67,6 +67,7 @@ Use all by itself to include every version.`
 		cmd.Flags().Bool("private", false, "Verify ownership and save private source to new files only")
 	}
 
+	a.pending(bots)
 	a.publish(bots)
 	a.changes(bots)
 }
@@ -89,12 +90,20 @@ func (a *app) queryBot(cmd *cobra.Command, args []string) (any, error) {
 	}
 	private := enabled(cmd, "private")
 	switch cmd.Name() {
-	case "info", "versions":
-		return query.Info(a.client, botID, arg(args, 1), cmd.Name() == "versions")
+	case "info":
+		return query.Info(a.client, botID)
+	case "versions":
+		return query.FetchVersionHistory(a.client, botID, arg(args, 1))
 	case "source":
-		return query.Source(a.client, botID, args[1], "", arg(args, 2), private)
+		if args[1] == "" {
+			return nil, Usage("Specify a version for the source.")
+		}
+		return query.Source(a.client, botID, args[1], arg(args, 2), private)
 	case "diff":
-		return query.Source(a.client, botID, args[1], args[2], arg(args, 3), private)
+		if args[1] == "" || args[2] == "" {
+			return nil, Usage("Specify both OLD and NEW versions for a diff.")
+		}
+		return query.Diff(a.client, botID, args[1], args[2], arg(args, 3), private)
 	case "export":
 		return query.Export(a.client, botID, args[1], args[2:], private)
 	default:

@@ -6,16 +6,8 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/bot"
 )
 
-// publish registers creation checks, releases and recovery for pending operations.
+// publish registers creation checks, submissions and settings repair.
 func (a *app) publish(bots *cobra.Command) {
-	pending := a.command(bots, "pending", "Find unresolved Bot and ladder changes", 0, 0,
-		func(*cobra.Command, []string) (any, error) {
-			return bot.Pending(a.client)
-		})
-	pending.Long = `Verify the signed-in account online and list its local pending operations.
-Use next_command as an argument list to check each result without resubmitting.
-For interrupted uploads, see "botzone storage usage".`
-
 	check := a.command(bots, "check GAME NAME [LANGUAGE PROTOCOL SOURCE]",
 		"Check creation requirements without submitting", 2, 5, a.releaseBot)
 	check.Long = `After signing in, check name availability and find supported language_ids.
@@ -55,7 +47,7 @@ its confirmation code as CONFIRMATION only with --apply.`
   botzone bot repair OPERATION_ID`
 
 	for _, cmd := range []*cobra.Command{check, create} {
-		cmd.Flags().Bool("persistent", false, "Enable persistent execution")
+		cmd.Flags().Bool("persistent", false, "Keep the same Bot process running between turns")
 	}
 	for _, cmd := range []*cobra.Command{check, create, publish} {
 		cmd.Flags().String("description", "", "Set the description to `TEXT` (1 to 100 characters)")

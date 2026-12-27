@@ -22,6 +22,7 @@ var SettingKeys = map[string]string{
 	"persistent":  "persistent",
 }
 
+// OperationID identifies a locally recorded release, not a remote Bot.
 var OperationID = regexp.MustCompile(`^release-[a-f0-9]{24}$`)
 
 // LoadBot verifies the record against both the account and the filename before
@@ -79,10 +80,21 @@ func matchesBotFilename(plan bz.Object, stem string) bool {
 	return present && botID == nil && game != "" && opstate.CreationKey(game, plan.String("name")) == stem
 }
 
+// hasV1Settings checks the three switches recorded by botzone-v1, independent
+// of any new checkboxes added to the live website.
+func hasV1Settings(settings bz.Object) bool {
+	for _, name := range []string{"simple_io", "persistent", "open_source"} {
+		if _, ok := settings[name].(bool); !ok {
+			return false
+		}
+	}
+	return true
+}
+
 // validRelease checks that a create or publish record has a source digest, settings
 // and operation ID, with a base version only for publication.
 func validRelease(plan bz.Object, operationID string) bool {
-	if !bz.HasSettings(plan) || !fileio.HasDigest(plan) || !OperationID.MatchString(operationID) {
+	if !hasV1Settings(plan) || !fileio.HasDigest(plan) || !OperationID.MatchString(operationID) {
 		return false
 	}
 	if plan.String("language") == "" || plan.String("description") == "" {
@@ -103,25 +115,24 @@ func validRelease(plan bz.Object, operationID string) bool {
 // validBotChange checks the recorded version history and settings before recovery. An
 // edit must also identify the field and resulting settings.
 func validBotChange(plan bz.Object) bool {
-	ids := plan.List("version_ids")
-	if len(ids) == 0 || len(ids) != plan.Int("version_count") || !bz.HasSettings(plan.Map("settings")) {
+	items := plan.List("version_ids")
+	if len(items) == 0 || len(items) != plan.Int("version_count") || !hasV1Settings(plan.Map("settings")) {
 		return false
 	}
-	if !bz.ValidID(plan.String("version_id")) || !slices.Contains(ids, plan["version_id"]) {
-		return false
+	ids := make([]string, len(items))
+	for i, value := range items {
+		ids[i], _ = value.(string)
 	}
-	for _, value := range ids {
-		id, ok := value.(string)
-		if !ok || !bz.ValidID(id) {
-			return false
-		}
+	if !bz.ValidVersionIDs(plan.String("bot_id"), ids) || ids[len(ids)-1] != plan.String("version_id") {
+		return false
 	}
 	if plan["action"] == "edit" {
-		return bz.HasSettings(plan.Map("after")) && SettingKeys[plan.String("field")] != ""
+		return hasV1Settings(plan.Map("after")) && SettingKeys[plan.String("field")] != ""
 	}
 	return true
 }
 
+// BotRecord pairs a validated pending operation with its account-local file.
 type BotRecord struct {
 	Path  string
 	State bz.Object

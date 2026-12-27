@@ -85,6 +85,43 @@ func (s *BotSite) Detail() bz.Object {
 	}
 }
 
+// checkTarget verifies the form before simulating either a reply or a change.
+// The create endpoint also publishes versions, but only creation sends settings.
+func (s *BotSite) checkTarget(t *testing.T, r *http.Request) {
+	t.Helper()
+	switch r.URL.Path {
+	case "/mybots/create":
+		if err := r.ParseMultipartForm(5 << 20); err != nil {
+			t.Fatal("invalid submission form", err)
+		}
+		ids := r.PostForm["id"]
+		if len(ids) != 1 {
+			t.Fatal("expected a single id field")
+		}
+		if ids[0] == "" {
+			if r.PostForm.Get("name") == "" || r.PostForm.Get("game") == "" || r.PostForm.Get("extension") == "" {
+				t.Fatal("creation requires a name, game and compiler")
+			}
+			return
+		}
+		if ids[0] != s.ID {
+			t.Fatal("publication targeted the wrong Bot")
+		}
+		for _, key := range []string{"name", "game", "extension", "simpleio", "opensource", "enable_keep_running"} {
+			if r.PostForm.Has(key) {
+				t.Fatal("publication sent a creation-only field", key)
+			}
+		}
+	case "/mybots/modify", "/mybots/delete", "/mybots/rankbot":
+		if err := r.ParseForm(); err != nil {
+			t.Fatal("invalid Bot form", err)
+		}
+		if ids := r.PostForm["botid"]; len(ids) != 1 || ids[0] != s.ID {
+			t.Fatal("expected one matching Bot ID", r.URL.Path)
+		}
+	}
+}
+
 // Bots returns a mutable test site and a client that sends requests only to it.
 func Bots(t *testing.T) (*BotSite, *bz.Client) {
 	t.Helper()
@@ -123,6 +160,7 @@ func Bots(t *testing.T) (*BotSite, *bz.Client) {
 		if r.Method != "POST" || r.Header.Get("Cookie") == "" {
 			t.Fatalf("unexpected %s %s", r.Method, p)
 		}
+		s.checkTarget(t, r)
 		s.Posts = append(s.Posts, p)
 		if raw, ok := s.Replies[p]; ok {
 			return Response(200, raw), nil

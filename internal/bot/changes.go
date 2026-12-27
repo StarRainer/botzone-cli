@@ -1,11 +1,9 @@
 package bot
 
 import (
-	"errors"
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/StarRainer/botzone-cli/internal/bot/query"
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
@@ -13,6 +11,18 @@ import (
 	ops "github.com/StarRainer/botzone-cli/internal/operations"
 	opstate "github.com/StarRainer/botzone-cli/internal/state"
 )
+
+// snapshotHistory reproduces the ordered [version_id, disabled] pairs used by
+// existing previews. Unknown switch values must hash as null rather than false.
+func snapshotHistory(history query.VersionHistory) ([]string, string) {
+	ids := make([]string, len(history))
+	pairs := make([][2]any, len(history))
+	for i, version := range history {
+		ids[i] = version.ID
+		pairs[i] = [2]any{version.ID, version.Disabled}
+	}
+	return ids, fileio.Digest([]byte(opstate.LegacyJSON(pairs)))
+}
 
 // botSnapshot cross-checks the account listing and live Bot details before an edit or
 // deletion. The snapshot includes a digest of the version history so a new release
@@ -29,7 +39,7 @@ func botSnapshot(client *bz.Client, src, id, accountID string, expectPrivate boo
 	if err = checkVisibility(row, expectPrivate); err != nil {
 		return nil, err
 	}
-	live, err := query.Public(client, id, true)
+	live, history, err := query.PublicWithHistory(client, id)
 	if err != nil {
 		return nil, err
 	}
@@ -58,16 +68,12 @@ func botSnapshot(client *bz.Client, src, id, accountID string, expectPrivate boo
 			return nil, bz.Invalid("Your Bot list and version details disagree or omit settings. Stopped.")
 		}
 	}
-	history := live["history"].([][]any)
-	ids := []string{}
-	for _, v := range history {
-		ids = append(ids, v[0].(string))
-	}
+	ids, digest := snapshotHistory(history)
 	return bz.Subset(live, "bot_id", "name", "game", "game_id", "version_id", "ranked").With(bz.Object{
 		"account_id":      accountID,
 		"version_count":   len(history),
 		"version_ids":     ids,
-		"history_sha256":  fileio.Digest([]byte(opstate.LegacyJSON(history))),
+		"history_sha256":  digest,
 		"latest_disabled": live["disabled"],
 		"language":        live["latest_extension"],
 		"settings":        settings(live),
@@ -147,163 +153,6 @@ func changePlan(client *bz.Client, target botTarget, request Request, value any)
 	return plan, nil
 }
 
-// verifyChange compares the live Bot with the approved edit.
-// For deletion, both the account listing and the detail page must confirm removal,
-// since an incomplete listing can also hide a Bot.
-func verifyChange(client *bz.Client, target botTarget) (bz.Object, error) {
-	plan := target.state.Map("plan")
-	botID := plan.String("bot_id")
-	if target.html == "" {
-		src, _, err := client.Listing(target.accountID)
-		if err != nil {
-			return nil, err
-		}
-		target.html = src
-	}
-	if plan["action"] == "delete" {
-		bots, err := query.Inventory(target.html)
-		if err != nil {
-			return nil, err
-		}
-		form, err := parseControls(target.html)
-		if err != nil {
-			return nil, err
-		}
-		if err = form.verifyList(bots); err != nil {
-			return nil, err
-		}
-		for _, b := range bots {
-			if b["bot_id"] == botID {
-				return nil, bz.Uncertain("The Bot is still listed in your account. Deletion is unconfirmed.")
-			}
-		}
-		b, err := client.Get("/mybots/detail/"+botID, false)
-		if err != nil {
-			return nil, err
-		}
-		doc, err := bz.ParseObject(b)
-		if err != nil {
-			return nil, err
-		}
-		bot := doc.Map("bot")
-		if doc["success"] != true ||
-			bot["_id"] != botID ||
-			bot["deleted"] != true ||
-			bot.Map("user")["_id"] != target.accountID {
-			return nil, bz.Uncertain("The details do not confirm deletion. Check the result manually. Do not resubmit.")
-		}
-		if v, ok := bot["versions"]; ok &&
-			ops.Receipt(bz.Object{"bot": bz.Object{"versions": v}}, plan)["receipt_conflict"] == true {
-			return nil, bz.Uncertain(
-				"The deleted Bot's version history differs from the preview. Check for versions missing from your backup.",
-				bz.Object{
-					"status":     "conflict",
-					"phase":      "verify",
-					"error_code": "TARGET_CONFLICT",
-				},
-			)
-		}
-		return bz.Object{"removed_from_list": true, "deleted": true}, nil
-	}
-	after := plan.Map("after")
-	actual, err := botSnapshot(client, target.html, botID, target.accountID, after["open_source"] == false)
-	if err != nil {
-		return nil, err
-	}
-	expected := bz.Object{}
-	for k := range actual {
-		expected[k] = plan[k]
-	}
-	expected["settings"] = after
-	if !actual.Equal(expected) {
-		code, status := "TARGET_CONFLICT", "conflict"
-		if actual.Clone().With(bz.Object{"settings": after}).Equal(expected) {
-			code, status = "SETTINGS_MISMATCH", "partial"
-		}
-		return nil, bz.Uncertain("The saved settings or version differ from the plan. Check the Bot details.", bz.Object{
-			"phase":             "verify",
-			"error_code":        code,
-			"status":            status,
-			"differences":       bz.Differences(after, actual.Map("settings")),
-			"repairable":        false,
-			"settings_verified": false,
-		})
-	}
-	return bz.Object{"settings": actual["settings"]}, nil
-}
-
-// completeChange submits an edit or deletion once and verifies the outcome.
-// An empty path selects recovery, which checks the saved receipt and live state
-// without sending the change again.
-func completeChange(client *bz.Client, target botTarget, path string, fields url.Values) (bz.Object, error) {
-	state := target.state
-	p := state.Map("plan")
-	phase := "verify"
-	var err error
-	var evidence bz.Object
-	if path != "" {
-		phase = "submit"
-		var response bz.Object
-		response, err = client.Submit(path, fields)
-		if bz.ErrorCode(err) == "REJECTED" {
-			if err := bz.RemoveFile(target.path); err != nil {
-				return nil, err
-			}
-			return nil, err
-		}
-		if err == nil {
-			state.With(ops.Receipt(response, p))
-			err = opstate.Persist(target.path, state)
-		}
-		target.html = ""
-	}
-	if err == nil {
-		if code, msg := receiptConflict(state); code != "" {
-			err = bz.Uncertain(msg, bz.Object{"status": "conflict", "error_code": code})
-		} else if state["response_id"] != nil && state["response_id"] != p["bot_id"] {
-			err = bz.Uncertain(
-				"The receipt does not match the target. Check it manually.",
-				bz.Object{"status": "conflict", "error_code": "TARGET_CONFLICT"},
-			)
-		}
-	}
-	if err == nil {
-		phase = "verify"
-		evidence, err = verifyChange(client, target)
-	}
-	if err == nil {
-		if err = bz.RemoveFile(target.path); err != nil {
-			return nil, err
-		}
-		return evidence, nil
-	}
-	var failure *bz.Problem
-	if !errors.As(err, &failure) || failure.Details["status"] == nil {
-		failure = bz.Uncertain("The result is unconfirmed. Follow next_command to verify it. Do not retry.", bz.ErrorInfo(err))
-	}
-	info := failure.Details
-	previous := state["differences"]
-	if previous == nil {
-		previous = state["previous_differences"]
-	}
-	delete(state, "differences")
-	delete(state, "previous_differences")
-	delete(state, "settings_verified")
-	if previous != nil && info["differences"] == nil {
-		info["previous_differences"] = previous
-	}
-	state.With(bz.Subset(info, "differences", "previous_differences", "settings_verified"))
-	if err = target.record(info.String("status"), info.String("error_code"), phase, false); err != nil {
-		return nil, err
-	}
-	info.With(bz.Subset(p, "action", "bot_id", "account_id")).With(bz.Object{
-		"phase":        phase,
-		"repairable":   false,
-		"next_command": recoveryCommand(state),
-	})
-	return nil, failure
-}
-
 // checkConfirmation requires an unexpired code from the saved preview when approval
 // is necessary and rejects unsolicited codes for other changes.
 func checkConfirmation(saved bz.Object, confirmation string) error {
@@ -316,6 +165,78 @@ func checkConfirmation(saved bz.Object, confirmation string) error {
 		return bz.Invalid("This operation does not accept a confirmation code.")
 	}
 	return nil
+}
+
+// saveChangePreview binds a short-lived code to destructive or public writes.
+func saveChangePreview(slot *opstate.Preview, plan bz.Object) (bz.Object, error) {
+	if plan["confirmation_required"] == true {
+		prefix := "public"
+		if plan["action"] == "delete" {
+			prefix = "delete"
+		}
+		plan.With(bz.Object{
+			"confirmation": prefix + "-" + opstate.RandomKey(8),
+			"expires_at":   opstate.UnixTime() + opstate.PreviewLifetime,
+		})
+	}
+	if err := slot.Save(plan, nil); err != nil {
+		return nil, err
+	}
+	return plan.With(bz.Object{"dry_run": true, "changed": false}), nil
+}
+
+// submitChange sends a single approved edit or deletion. Re-read sensitive
+// targets and check expiry again just before committing the pending record.
+func submitChange(client *bz.Client, target botTarget, request Request, value any, plan, saved bz.Object) (bz.Object, error) {
+	var err error
+	endpoint := "/mybots/delete"
+	fields := url.Values{"botid": {request.BotID}}
+	if request.Action == "edit" {
+		endpoint = "/mybots/modify"
+		fields, err = editForm(plan)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if plan["confirmation_required"] == true {
+		target.html, _, err = client.Listing(target.accountID)
+		if err != nil {
+			return nil, err
+		}
+		latest, err := changePlan(client, target, request, value)
+		if err != nil {
+			return nil, err
+		}
+		if !latest.Equal(plan) {
+			return nil, bz.Invalid("The target or settings changed before submission. Preview again.")
+		}
+		if err = checkConfirmation(saved, request.Confirmation); err != nil {
+			return nil, err
+		}
+	}
+	if err = opstate.Invalidate(target.path); err != nil {
+		return nil, err
+	}
+	target.state, err = opstate.SavePending(target.path, plan, bz.Object{"status": "pending", "phase": "submit"})
+	if err != nil {
+		return nil, err
+	}
+	response, err := client.Submit(endpoint, fields)
+	if bz.ErrorCode(err) == "REJECTED" {
+		if removeErr := bz.RemoveFile(target.path); removeErr != nil {
+			return nil, removeErr
+		}
+		return nil, err
+	}
+	if err == nil {
+		target.state.With(ops.Receipt(response, plan))
+		err = opstate.Persist(target.path, target.state)
+	}
+	if err != nil {
+		return nil, target.recordChangeFailure("submit", err)
+	}
+	target.html = ""
+	return confirmChange(client, target, "submit")
 }
 
 // Change previews, applies or reconciles one edit or deletion.
@@ -344,7 +265,7 @@ func Change(client *bz.Client, request Request) (bz.Object, error) {
 				(p["field"] != request.Field || p.Map("after")[ops.SettingKeys[request.Field]] != value) {
 				return nil, bz.Invalid("Use the original edit command with --reconcile.")
 			}
-			evidence, err := completeChange(client, target, "", nil)
+			evidence, err := confirmChange(client, target, "verify")
 			if err != nil {
 				return nil, err
 			}
@@ -371,20 +292,7 @@ func Change(client *bz.Client, request Request) (bz.Object, error) {
 			return nil, err
 		}
 		if request.ApplyAccountID == "" {
-			if plan["confirmation_required"] == true {
-				prefix := "public"
-				if request.Action == "delete" {
-					prefix = "delete"
-				}
-				plan.With(bz.Object{
-					"confirmation": prefix + "-" + opstate.RandomKey(8),
-					"expires_at":   time.Now().Unix() + opstate.PreviewLifetime,
-				})
-			}
-			if err = slot.Save(plan, nil); err != nil {
-				return nil, err
-			}
-			return plan.With(bz.Object{"dry_run": true, "changed": false}), nil
+			return saveChangePreview(slot, plan)
 		}
 		if !opstate.Stable(saved).Equal(plan) {
 			return nil, bz.Invalid("The target, version or settings have changed. Preview again.")
@@ -395,39 +303,7 @@ func Change(client *bz.Client, request Request) (bz.Object, error) {
 		if plan["change_required"] == false {
 			return plan.With(bz.Object{"dry_run": false, "changed": false}), nil
 		}
-		endpoint := "/mybots/delete"
-		fields := url.Values{"botid": {request.BotID}}
-		if request.Action == "edit" {
-			endpoint = "/mybots/modify"
-			fields, err = editForm(plan)
-			if err != nil {
-				return nil, err
-			}
-		}
-		if plan["confirmation_required"] == true {
-			target.html, _, err = client.Listing(target.accountID)
-			if err != nil {
-				return nil, err
-			}
-			latest, err := changePlan(client, target, request, value)
-			if err != nil {
-				return nil, err
-			}
-			if !latest.Equal(plan) {
-				return nil, bz.Invalid("The target or settings changed before submission. Preview again.")
-			}
-			if err = checkConfirmation(saved, request.Confirmation); err != nil {
-				return nil, err
-			}
-		}
-		if err = opstate.Invalidate(target.path); err != nil {
-			return nil, err
-		}
-		target.state, err = opstate.SavePending(target.path, plan, bz.Object{"status": "pending", "phase": "submit"})
-		if err != nil {
-			return nil, err
-		}
-		evidence, err := completeChange(client, target, endpoint, fields)
+		evidence, err := submitChange(client, target, request, value, plan, saved)
 		if err != nil {
 			return nil, err
 		}

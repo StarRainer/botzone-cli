@@ -11,6 +11,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+// Attrs retains attribute presence, including HTML flags with empty values.
 type Attrs map[string]string
 
 // Has treats an attribute with an empty value as present.

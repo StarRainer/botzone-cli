@@ -22,43 +22,91 @@ func boolAttr(s string) any {
 	return nil
 }
 
+// newInventoryRow decodes attributes on a Bot link. The site also renders
+// an empty template, which has no identifying attributes and is skipped.
+func newInventoryRow(attrs bz.Attrs) (bz.Object, error) {
+	if !attrs.Has("data-gameid") && !attrs.Has("data-botid") && !attrs.Has("data-id") {
+		return nil, nil
+	}
+	if attrs.Has("data-opensrc") && boolAttr(attrs["data-opensrc"]) == nil {
+		return nil, bz.Invalid("Could not determine source visibility.")
+	}
+	id := attrs["data-botid"]
+	if id == "" {
+		id = attrs["data-id"]
+	}
+	bot := bz.Object{
+		"bot_id":      id,
+		"game_id":     attrs["data-gameid"],
+		"name":        "",
+		"description": "",
+		"version":     "",
+		"extension":   nil,
+		"simple_io":   boolAttr(attrs["data-simpleio"]),
+		"persistent":  boolAttr(attrs["data-enablekeeprunning"]),
+		"open_source": boolAttr(attrs["data-opensrc"]),
+	}
+	if attrs.Has("data-ext") {
+		bot["extension"] = attrs["data-ext"]
+	}
+	return bot, nil
+}
+
+// finishInventoryRow validates identity and parses the optional version number.
+// A missing version must remain distinguishable from a first release (zero).
+func finishInventoryRow(bot bz.Object) error {
+	bot["name"] = strings.TrimSpace(bot.String("name"))
+	if !bz.ValidID(bot.String("bot_id")) || !bz.ValidID(bot.String("game_id")) || bot["name"] == "" {
+		return bz.Invalid("Could not parse the Bot list.")
+	}
+	versionText := strings.TrimSpace(bot.String("version"))
+	bot["version"] = nil
+	if versionText != "" {
+		number, err := strconv.Atoi(versionText)
+		if err != nil {
+			return bz.Invalid("Invalid Bot version.")
+		}
+		bot["version"] = number
+	}
+	return nil
+}
+
 // Inventory parses the Bot rows from an account or My Bots page.
 func Inventory(src string) ([]bz.Object, error) {
 	bots := []bz.Object{}
 	var bot bz.Object
 	var field, end string
-	var inVersion bool
+	var inVersion, hasGames, hasBotID bool
+	var gamesTag string
+	var gamesDepth int
 	var err error
-	bz.Tokens(src, func(tag string, attrs bz.Attrs, s string) {
+	tokenErr := bz.Tokens(src, func(tag string, attrs bz.Attrs, s string) {
 		if err != nil {
 			return
 		}
+		// A missing row is meaningful only on a complete list. Track matching
+		// tags so nested layout elements cannot close the container too soon.
+		if !hasGames && attrs["id"] == "games" {
+			hasGames, gamesTag = true, tag
+			gamesDepth = 1
+		} else if gamesDepth > 0 {
+			switch tag {
+			case gamesTag:
+				gamesDepth++
+			case "/" + gamesTag:
+				gamesDepth--
+			}
+		}
+		if attrs.Has("data-botid") {
+			hasBotID = true
+		}
 		if tag == "a" && attrs.Class("botlistitem") {
-			if !attrs.Has("data-gameid") && !attrs.Has("data-botid") && !attrs.Has("data-id") {
+			if bot != nil {
+				err = bz.Invalid("Could not parse the Bot list.")
 				return
 			}
-			if attrs.Has("data-opensrc") && boolAttr(attrs["data-opensrc"]) == nil {
-				err = bz.Invalid("Could not determine source visibility.")
-				return
-			}
-			id := attrs["data-botid"]
-			if id == "" {
-				id = attrs["data-id"]
-			}
-			bot = bz.Object{
-				"bot_id":      id,
-				"game_id":     attrs["data-gameid"],
-				"name":        "",
-				"description": "",
-				"version":     "",
-				"extension":   nil,
-				"simple_io":   boolAttr(attrs["data-simpleio"]),
-				"persistent":  boolAttr(attrs["data-enablekeeprunning"]),
-				"open_source": boolAttr(attrs["data-opensrc"]),
-			}
-			if attrs.Has("data-ext") {
-				bot["extension"] = attrs["data-ext"]
-			}
+			bot, err = newInventoryRow(attrs)
+			return
 		}
 		if bot == nil {
 			return
@@ -87,20 +135,8 @@ func Inventory(src string) ([]bz.Object, error) {
 			inVersion = false
 		}
 		if tag == "/a" {
-			bot["name"] = strings.TrimSpace(bot.String("name"))
-			if !bz.ValidID(bot.String("bot_id")) || !bz.ValidID(bot.String("game_id")) || bot["name"] == "" {
-				err = bz.Invalid("Could not parse the Bot list.")
+			if err = finishInventoryRow(bot); err != nil {
 				return
-			}
-			versionText := strings.TrimSpace(bot.String("version"))
-			bot["version"] = nil
-			if versionText != "" {
-				number, parseErr := strconv.Atoi(versionText)
-				if parseErr != nil {
-					err = bz.Invalid("Invalid Bot version.")
-					return
-				}
-				bot["version"] = number
 			}
 			bots = append(bots, bot)
 			bot = nil
@@ -110,8 +146,10 @@ func Inventory(src string) ([]bz.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	if bot != nil ||
-		len(bots) == 0 && (!strings.Contains(src, `id="games"`) || strings.Contains(src, "data-botid=")) {
+	if tokenErr != nil {
+		return nil, tokenErr
+	}
+	if bot != nil || gamesDepth != 0 || len(bots) == 0 && (!hasGames || hasBotID) {
 		return nil, bz.Invalid("Could not read your Bot list. Check the account, login and page structure.")
 	}
 	return bots, nil

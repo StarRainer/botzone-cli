@@ -27,16 +27,14 @@ func parseVersions(botID string, doc bz.Object) (bz.Object, error) {
 		return nil, bz.InvalidResponse()
 	}
 	versions := []bz.Object{}
-	seen := map[string]bool{botID: true}
+	ids := make([]string, len(items))
 	for i, raw := range items {
 		version := bz.AsObject(raw)
-		versionID := version.String("_id")
+		ids[i] = version.String("_id")
 		order, hasOrder := version["ver"]
-		if !bz.ValidID(versionID) || seen[versionID] ||
-			hasOrder && order != float64(i) && order != i {
+		if hasOrder && order != float64(i) && order != i {
 			return nil, bz.Invalid("Invalid version IDs or version order.")
 		}
-		seen[versionID] = true
 		updated := version["updated_at"]
 		if (updated == nil || updated == "") && i == len(items)-1 {
 			updated = bot["last_version_update_at"]
@@ -47,12 +45,15 @@ func parseVersions(botID string, doc bz.Object) (bz.Object, error) {
 		}
 		versions = append(versions, bz.Object{
 			"version":     i,
-			"version_id":  versionID,
+			"version_id":  ids[i],
 			"description": desc,
 			"disabled":    version["disabled"],
 			"extension":   version["extension"],
 			"updated_at":  updated,
 		})
+	}
+	if len(ids) > 0 && !bz.ValidVersionIDs(botID, ids) {
+		return nil, bz.Invalid("Invalid version IDs or version order.")
 	}
 	var openSource any
 	if val, ok := bot["opensource"].(bool); ok {
@@ -81,21 +82,24 @@ func parseVersions(botID string, doc bz.Object) (bz.Object, error) {
 	}, nil
 }
 
-// Versions returns the version rows in publication order.
-func Versions(info bz.Object) []bz.Object {
-	versions, _ := info["versions"].([]bz.Object)
-	return versions
+// VersionRows reads a Bot's version array in publication order without a request.
+func VersionRows(info bz.Object) []bz.Object {
+	return info.Objects("versions")
 }
 
 // findVersion selects a version by its zero-based number, full version ID or the
 // literal latest. An empty history has no latest version.
-func findVersion(info bz.Object, selector string) (bz.Object, error) {
-	rows := Versions(info)
+func findVersion(rows []bz.Object, selector string) (bz.Object, error) {
 	if selector == "latest" && len(rows) > 0 {
 		return rows[len(rows)-1], nil
 	}
-	for i, version := range rows {
-		if selector == strconv.Itoa(i) || selector == version["version_id"] {
+	// Preserve canonical zero-based selectors. A 24-digit ID can consist
+	// entirely of digits, so an out-of-range number still needs an ID lookup.
+	if n, err := strconv.Atoi(selector); err == nil && n >= 0 && n < len(rows) && strconv.Itoa(n) == selector {
+		return rows[n], nil
+	}
+	for _, version := range rows {
+		if selector == version["version_id"] {
 			return version, nil
 		}
 	}
@@ -146,7 +150,7 @@ func DetailsForBot(client *bz.Client, id string, private bool) (bz.Object, error
 // matchesPrivateListing checks ownership, visibility and the latest version against
 // the signed-in user's listing before allowing a private read.
 func matchesPrivateListing(info, row bz.Object, owner string) bool {
-	versionCount := len(Versions(info))
+	versionCount := len(VersionRows(info))
 	return info["author_id"] == owner &&
 		info["deleted"] == false &&
 		versionCount > 0 &&
@@ -159,7 +163,7 @@ func matchesPrivateListing(info, row bz.Object, owner string) bool {
 // latest projects the newest version onto the Bot summary and omits
 // the full history from the result.
 func latest(info bz.Object) (bz.Object, error) {
-	version, err := findVersion(info, "latest")
+	version, err := findVersion(VersionRows(info), "latest")
 	if err != nil {
 		return nil, err
 	}
@@ -170,47 +174,23 @@ func latest(info bz.Object) (bz.Object, error) {
 	}), nil
 }
 
-// Public verifies the fields needed to identify a Bot and its latest version.
-func Public(client *bz.Client, id string, history bool) (bz.Object, error) {
+// Info returns the newest version of a Bot for the info command.
+func Info(client *bz.Client, id string) (bz.Object, error) {
 	info, err := DetailsForBot(client, id, false)
 	if err != nil {
 		return nil, err
-	}
-	_, scoreOK := info["score"].(float64)
-	valid := bz.ValidID(info.String("game_id")) &&
-		bz.ValidID(info.String("author_id")) &&
-		scoreOK &&
-		info["deleted"] == false &&
-		len(Versions(info)) > 0
-	for _, k := range []string{"ranked", "simple_io", "persistent", "open_source"} {
-		if _, ok := info[k].(bool); !ok {
-			valid = false
-		}
-	}
-	if !valid {
-		return nil, bz.Invalid("The Bot metadata is incomplete or the Bot was deleted. Cannot verify online status.")
-	}
-	if history {
-		items := [][]any{}
-		for _, v := range Versions(info) {
-			items = append(items, []any{v["version_id"], v["disabled"]})
-		}
-		info["history"] = items
 	}
 	return latest(info)
 }
 
-// Info selects the latest version, a specific version or the full history.
-func Info(client *bz.Client, id, version string, all bool) (bz.Object, error) {
+// FetchVersionHistory returns all versions unless a selector limits the result to one.
+func FetchVersionHistory(client *bz.Client, id, selector string) (bz.Object, error) {
 	info, err := DetailsForBot(client, id, false)
 	if err != nil {
 		return nil, err
 	}
-	if !all {
-		return latest(info)
-	}
-	if version != "" {
-		v, err := findVersion(info, version)
+	if selector != "" {
+		v, err := findVersion(VersionRows(info), selector)
 		if err != nil {
 			return nil, err
 		}

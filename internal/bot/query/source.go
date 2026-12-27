@@ -19,9 +19,15 @@ import (
 
 var sourceFile = regexp.MustCompile(`^([a-f0-9]{24})\.([A-Za-z0-9_+-]{1,16})$`)
 
-// DownloadSource checks the attachment's version ID before returning its
+// DownloadOwnedSource fetches the latest attachment after the recovery flow
+// verifies that the signed-in account owns the selected Bot.
+func DownloadOwnedSource(client *bz.Client, live bz.Object) ([]byte, bz.Object, error) {
+	return downloadSource(client, live, live, true)
+}
+
+// downloadSource checks the attachment's version ID before returning its
 // bytes. A login page or JSON error must never be saved as source code.
-func DownloadSource(client *bz.Client, info, item bz.Object, private bool) ([]byte, bz.Object, error) {
+func downloadSource(client *bz.Client, info, item bz.Object, private bool) ([]byte, bz.Object, error) {
 	if info["open_source"] != true && !private {
 		return nil, nil, bz.Invalid("This Bot's source is private. Use --private for a Bot you own.")
 	}
@@ -71,39 +77,76 @@ func sourceLines(text string) []string {
 	return lines
 }
 
-// Source reads one version or produces a unified diff when newer is supplied.
-func Source(client *bz.Client, id, old, newer, out string, private bool) (bz.Object, error) {
+// selectVersions resolves every selector before downloading and preserves
+// first occurrence order when aliases identify the same attachment.
+func selectVersions(info bz.Object, selectors []string) ([]bz.Object, error) {
+	rows := VersionRows(info)
+	selected := make([]bz.Object, 0, len(selectors))
+	seen := make(map[string]bool, len(selectors))
+	for _, selector := range selectors {
+		version, err := findVersion(rows, selector)
+		if err != nil {
+			return nil, err
+		}
+		id := version.String("version_id")
+		if !seen[id] {
+			selected = append(selected, version)
+			seen[id] = true
+		}
+	}
+	return selected, nil
+}
+
+// sourceSelection rejects unsafe output and resolves all requested versions
+// from a single set of Bot details.
+func sourceSelection(client *bz.Client, id, out string, private bool, selectors ...string) (bz.Object, []bz.Object, error) {
 	if private && out == "" {
-		return nil, bz.Invalid("With --private, specify a new local output file to keep private content out of logs.")
+		return nil, nil, bz.Invalid("With --private, specify a new local output file to keep private content out of logs.")
 	}
 	info, err := DetailsForBot(client, id, private)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	baseVersion, err := findVersion(info, old)
+	versions, err := selectVersions(info, selectors)
+	return info, versions, err
+}
+
+// Source prints public text or saves one attachment in a new local file.
+func Source(client *bz.Client, id, selector, out string, private bool) (bz.Object, error) {
+	info, versions, err := sourceSelection(client, id, out, private, selector)
 	if err != nil {
 		return nil, err
 	}
-	baseData, baseMetadata, err := DownloadSource(client, info, baseVersion, private)
+	data, metadata, err := downloadSource(client, info, versions[0], private)
 	if err != nil {
 		return nil, err
 	}
-	if newer == "" {
-		baseMetadata["bot_id"] = id
-		if out == "" {
-			baseMetadata["code"], err = sourceText(baseData)
-		} else {
-			baseMetadata["path"], err = fileio.SaveNew(out, baseData)
+	metadata["bot_id"] = id
+	if out == "" {
+		metadata["code"], err = sourceText(data)
+	} else {
+		metadata["path"], err = fileio.SaveNew(out, data)
+	}
+	return metadata, err
+}
+
+// Diff compares two versions. Even aliases of the same version must pass the
+// source visibility, attachment and text checks before returning an empty diff.
+func Diff(client *bz.Client, id, old, newer, out string, private bool) (bz.Object, error) {
+	info, versions, err := sourceSelection(client, id, out, private, old, newer)
+	if err != nil {
+		return nil, err
+	}
+	baseData, baseMetadata, err := downloadSource(client, info, versions[0], private)
+	if err != nil {
+		return nil, err
+	}
+	nextData, nextMetadata := baseData, baseMetadata
+	if len(versions) == 2 {
+		nextData, nextMetadata, err = downloadSource(client, info, versions[1], private)
+		if err != nil {
+			return nil, err
 		}
-		return baseMetadata, err
-	}
-	nextVersion, err := findVersion(info, newer)
-	if err != nil {
-		return nil, err
-	}
-	nextData, nextMetadata, err := DownloadSource(client, info, nextVersion, private)
-	if err != nil {
-		return nil, err
 	}
 	baseText, err := sourceText(baseData)
 	if err != nil {
@@ -116,8 +159,8 @@ func Source(client *bz.Client, id, old, newer, out string, private bool) (bz.Obj
 	delta, err := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{
 		A:        sourceLines(baseText),
 		B:        sourceLines(nextText),
-		FromFile: fmt.Sprintf("v%d", baseVersion["version"]),
-		ToFile:   fmt.Sprintf("v%d", nextVersion["version"]),
+		FromFile: fmt.Sprintf("v%d", baseMetadata["version"]),
+		ToFile:   fmt.Sprintf("v%d", nextMetadata["version"]),
 		Context:  3,
 	})
 	if err != nil {
@@ -149,20 +192,11 @@ func Export(client *bz.Client, id, dir string, queries []string, private bool) (
 	if info["open_source"] != true && !private {
 		return nil, bz.Invalid("This Bot's source is private. Use --private for a Bot you own.")
 	}
-	items := Versions(info)
+	items := VersionRows(info)
 	if len(queries) != 1 || queries[0] != "all" {
-		items = nil
-		seen := map[string]bool{}
-		for _, selector := range queries {
-			version, err := findVersion(info, selector)
-			if err != nil {
-				return nil, err
-			}
-			versionID := version.String("version_id")
-			if !seen[versionID] {
-				items = append(items, version)
-				seen[versionID] = true
-			}
+		items, err = selectVersions(info, queries)
+		if err != nil {
+			return nil, err
 		}
 	}
 	if err = os.MkdirAll(dir, 0700); err != nil {
@@ -174,7 +208,7 @@ func Export(client *bz.Client, id, dir string, queries []string, private bool) (
 	}
 	files := []bz.Object{}
 	for _, version := range items {
-		raw, meta, err := DownloadSource(client, info, version, private)
+		raw, meta, err := downloadSource(client, info, version, private)
 		if err != nil {
 			return nil, err
 		}

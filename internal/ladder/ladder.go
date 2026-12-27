@@ -198,7 +198,7 @@ func withLadder(c *bz.Client, q Request, fn func(ladderTarget) (bz.Object, error
 		}
 	}
 
-	pending, err := ops.Unresolved(target.dir, target.accountID)
+	pending, err := ops.UnresolvedLadder(target.dir, target.accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +258,7 @@ func membership(c *bz.Client, src, accountID string, q Request) (bz.Object, bz.O
 			if other["game_id"] != info["game_id"] || other["bot_id"] == q.BotID {
 				continue
 			}
-			live, err := query.Public(c, other.String("bot_id"), false)
+			live, err := query.Public(c, other.String("bot_id"))
 			if err != nil {
 				return nil, nil, err
 			}

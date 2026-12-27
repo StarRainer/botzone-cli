@@ -13,7 +13,7 @@ func (a *app) changes(bots *cobra.Command) {
 	edit.Long = `Choose one setting for a BOT_ID from "botzone bot list".
 
   description   A short description
-  persistent    on or off
+  persistent    on or off (reuse the same process across turns)
   protocol      simple or json
   visibility    public or private
 
