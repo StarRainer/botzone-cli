@@ -104,8 +104,11 @@ func rankPage(path, location string) *Problem {
 	if len(pm) == 0 {
 		return nil
 	}
-	n, _ := strconv.Atoi(pm[1])
-	return Issue("RANKING_PAGE", "read", "Use the validated public ranking page.", Object{"page": max(n, 1)})
+	n := 1
+	if pm[1] != "" {
+		n, _ = strconv.Atoi(pm[1])
+	}
+	return Issue("RANKING_PAGE", "read", "Use the validated public ranking page.", Object{"page": n})
 }
 func (c *Client) exchange(q request) (response, error) {
 	var zero response
