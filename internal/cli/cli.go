@@ -107,6 +107,7 @@ func newApp(client *bz.Client, in *os.File, out, stderr io.Writer) *app {
 	root.SetErr(stderr)
 	a := &app{root: root, client: client, input: in}
 	a.auth()
+	a.storage()
 	a.profile()
 	a.matches()
 	a.bot()
