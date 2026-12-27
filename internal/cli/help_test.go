@@ -19,6 +19,7 @@ func TestHelpGuidance(t *testing.T) {
 			"botzone matches list game Amazons 5", "botzone matches download ./replays MATCH_ID",
 			"auth whoami", "bot list", "24 lowercase", "real match",
 		}},
+		{"skill install", []string{"--project", ".agents/skills/botzone", "--update", ".agents/backups/"}},
 		{"matches list", []string{"status \"finished\"", "match_id", "botzone matches list game Amazons 5"}},
 		{"matches download", []string{
 			"botzone matches download ./replays MATCH_ID", "MATCH_ID.json", "pending_ids",

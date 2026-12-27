@@ -46,6 +46,7 @@ go build ./cmd/botzone
 | [localai](internal/localai)、[engine](internal/engine) | 对战转发、本机进程和通信协议 |
 | [botzone](internal/botzone) | HTTP、会话凭据、页面解析与通用数据格式 |
 | [fileio](internal/fileio)、[state](internal/state)、[operations](internal/operations) | 本机文件、预览与锁、Bot 和天梯共享的待核实记录与冲突检查 |
+| [skill](internal/skill) | 项目内安装、比对、备份与恢复 Botzone Skill |
 | [testsite](internal/testsite) | 测试专用的合成页面与模拟站点 |
 
 依赖关系按读写职责划分。天梯、回放和本机对战通过 `bot/query` 查询 Bot。Bot 和天梯都依赖 `operations` 做冲突检查，两个业务包无需互相导入。
@@ -64,10 +65,16 @@ go build ./cmd/botzone
 
 命令帮助、错误提示、代码注释和提交信息使用英文，保留平台与用户原文。
 
-- 同时更新可复制的帮助示例、[命令速查](docs/commands.md)和离线测试。沿用 [CrystaSkills d0c8c48](https://github.com/StarRainer/crysta-skills/tree/d0c8c48592c679e7c5e2b1c23646d1dbc1853900/skills/botzone) 的命令行为。面向助手的指南保留在原仓库。
+- 同时更新可复制的帮助示例、[命令速查](docs/commands.md)和离线测试。沿用 [CrystaSkills d0c8c48](https://github.com/StarRainer/crysta-skills/tree/d0c8c48592c679e7c5e2b1c23646d1dbc1853900/skills/botzone) 的命令行为。同步更新 [Skill 入口](skills/botzone/SKILL.md)或[对应指南](skills/botzone/references)。
 - 命名要能区分账号、Bot、版本和对局。让长请求与 JSON 字段逐行可读。在注释中解释校验依据、平台的特殊行为和失败后可以安全执行的步骤。
 - 写操作应覆盖预览、账号不符、提交中断和核实。保留原有记录目录、格式、预览绑定和跨进程互斥。结果未知时不得自动重发。
 - 测试只用合成响应、临时目录和本地子进程。不要访问真实 Botzone，禁止把真实 Cookie、密钥、私有源码、下载数据或操作记录放进测试。
+
+## 维护 Botzone Skill
+
+[skills/embed.go](skills/embed.go) 在构建时打包入口、界面元数据和任务指南。安装目录可以独立于源码仓库使用，内部链接应指向包内文件。新增任务先在入口里说明何时使用，再把命令、结果字段和中断处理写进对应指南。不要在 Skill 中复制 CLI 实现。
+
+修改后重新构建，在临时项目里验证首次安装、重复安装和更新。运行 `go test ./skills/... ./internal/skill ./internal/cli` 检查元数据、链接、备份与命令示例。需要验证助手能否选对指南时，按[任务评测题](skills/testdata/discovery.md)在新会话中离线抽查。评测题不会随 CLI 分发。
 
 ## 本地检查
 
@@ -75,7 +82,7 @@ go build ./cmd/botzone
 go mod download
 go mod verify
 go mod tidy -diff
-gofmt -l cmd internal
+gofmt -l cmd internal skills
 go vet ./...
 go test -count=1 -shuffle=on ./...
 ```
@@ -84,4 +91,4 @@ go test -count=1 -shuffle=on ./...
 
 [离线检查工作流](.github/workflows/test.yml) 在 Windows、Linux 和 macOS 上安装并启动 CLI，核对帮助、退出码与输出流，然后运行离线测试。Linux 另做模块、格式、静态检查和[跨包覆盖率汇总](.github/scripts/coverage.sh)，并用稳定版 Go 运行竞态检测。
 
-[原指南的 90 个示例](internal/cli/testdata/commands.jsonl) 用于检查 45 条命令的路由和参数。[写操作测试](internal/cli/write_test.go) 会执行真实处理函数，使用本机模拟站点验证预览、提交中断和核实命令。
+[原指南的 90 个示例](internal/cli/testdata/commands.jsonl) 用于检查 45 个平台操作的路由和参数。[Skill 示例测试](internal/cli/skill_examples_test.go) 另从内置指南读取命令，验证每个操作都有示例，支持回查的操作也有对应的 `--reconcile` 示例。[写操作测试](internal/cli/write_test.go) 会执行真实处理函数，使用本机模拟站点验证预览、提交中断和核实命令。

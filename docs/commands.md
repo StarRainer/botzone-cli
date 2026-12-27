@@ -101,3 +101,7 @@ botzone storage verify ./copy.txt demo/test.txt
 ## 让本机程序参加对战
 
 `localai key` 管理本机对战密钥。运行 `botzone localai key check` 可以核对账号和密钥来源。`localai play` 会直接启动真实对局，先阅读[本机对战说明](account.md#天梯和本机对战)。
+
+## 安装项目 Skill
+
+在目标项目目录运行 `botzone skill install --project .`，或将 `.` 换成已有项目的路径。路径包含空格时请加引号。安装不访问平台。已有内容不同时先检查旧目录，再按[更新说明](../README.md#更新已有的-skill)使用 `--update` 备份并替换。

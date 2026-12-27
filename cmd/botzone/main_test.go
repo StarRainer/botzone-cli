@@ -38,7 +38,7 @@ func testBinary(t *testing.T) string {
 // TestCLIProcess checks exit codes, output streams and cookie privacy.
 func TestCLIProcess(t *testing.T) {
 	binary := testBinary(t)
-	run := func(want int, args ...string) (string, string) {
+	run := func(t *testing.T, want int, args ...string) (string, string) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cancel()
@@ -65,24 +65,58 @@ func TestCLIProcess(t *testing.T) {
 		return out.String(), stderr.String()
 	}
 
-	out, stderr := run(0, "--help")
+	out, stderr := run(t, 0, "--help")
 	if !strings.Contains(out, "botzone") || !strings.Contains(out, "Usage:") || stderr != "" {
 		t.Fatalf("help: stdout %q, stderr %q", out, stderr)
 	}
 
-	out, stderr = run(2, "matches", "detail")
+	t.Run("install bundled skill without a source checkout", func(t *testing.T) {
+		project := filepath.Join(t.TempDir(), "棋局 Demo")
+		if err := os.Mkdir(project, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"skill", "install", "--project", project}
+		stdout, stderr := run(t, 0, args...)
+		var result struct{ Status, Backup string }
+		if stderr != "" || json.Unmarshal([]byte(stdout), &result) != nil || result.Status != "installed" {
+			t.Fatalf("install: stdout %q, stderr %q", stdout, stderr)
+		}
+		entry := filepath.Join(project, ".agents", "skills", "botzone", "SKILL.md")
+		content, err := os.ReadFile(entry)
+		if err != nil || !bytes.Contains(content, []byte("name: botzone")) {
+			t.Fatalf("expected the bundled SKILL.md in the target project: %v", err)
+		}
+		if err := os.WriteFile(entry, []byte("local edits"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stdout, stderr = run(t, 1, args...)
+		if stdout != "" || !strings.Contains(stderr, "--update") {
+			t.Fatalf("expected update instructions, got stdout %q, stderr %q", stdout, stderr)
+		}
+		stdout, stderr = run(t, 0, append(args, "--update")...)
+		if stderr != "" || json.Unmarshal([]byte(stdout), &result) != nil ||
+			result.Status != "updated" || result.Backup == "" {
+			t.Fatalf("update: stdout %q, stderr %q", stdout, stderr)
+		}
+		original, err := os.ReadFile(filepath.Join(result.Backup, "SKILL.md"))
+		if err != nil || string(original) != "local edits" {
+			t.Fatalf("expected saved edits in backup, got %q (%v)", original, err)
+		}
+	})
+
+	out, stderr = run(t, 2, "matches", "detail")
 	var usage map[string]string
 	if json.Unmarshal([]byte(out), &usage) != nil || usage["error"] == "" || !strings.Contains(stderr, usage["error"]) {
 		t.Fatalf("missing argument: stdout %q, stderr %q", out, stderr)
 	}
 
-	out, stderr = run(1, "auth", "login")
+	out, stderr = run(t, 1, "auth", "login")
 	var failure map[string]any
 	if out != "" || json.Unmarshal([]byte(stderr), &failure) != nil || failure["ok"] != false || failure["error_code"] != "VALIDATION_FAILED" {
 		t.Fatalf("offline login failure: stdout %q, stderr %q", out, stderr)
 	}
 
-	out, stderr = run(0, "auth", "status")
+	out, stderr = run(t, 0, "auth", "status")
 	var status map[string]any
 	if stderr != "" || json.Unmarshal([]byte(out), &status) != nil || status["saved"] != false || status["external"] != true {
 		t.Fatalf("offline status: stdout %q, stderr %q", out, stderr)

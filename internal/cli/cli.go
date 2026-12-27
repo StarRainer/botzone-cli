@@ -110,6 +110,7 @@ Never put passwords, cookies or keys in command arguments.`,
 	a.matches()
 	a.bot()
 	a.game()
+	a.skill()
 	return a
 }
 

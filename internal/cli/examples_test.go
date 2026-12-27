@@ -72,7 +72,8 @@ func TestOriginalExamples(t *testing.T) {
 	a := newApp(client, nil, io.Discard, io.Discard)
 	for _, group := range a.root.Commands() {
 		for _, cmd := range group.Commands() {
-			if !seen[cmd.CommandPath()] {
+			// Installing the guide is local and was never a platform action.
+			if cmd.CommandPath() != "botzone skill install" && !seen[cmd.CommandPath()] {
 				t.Fatal(cmd.CommandPath())
 			}
 			var out bytes.Buffer
@@ -102,6 +103,9 @@ func TestInvalidCommandsStayOffline(t *testing.T) {
 		exit    int
 	}{
 		// Preserve the distinction between validation failures and CLI usage errors.
+		{"skill install", 2},
+		{"skill install --project=", 2},
+		{"skill install --project . --project .", 2},
 		{"bot edit ID persistent typo", 1},
 		{"bot check Ataxx Demo rs", 1},
 		{"bot source ID latest --private", 1},
