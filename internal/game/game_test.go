@@ -146,3 +146,16 @@ func TestGameJudge(t *testing.T) {
 		}
 	}
 }
+
+// TestArticleText keeps formatting in code samples while filtering surrounding
+// navigation and standalone links from a game's description.
+func TestArticleText(t *testing.T) {
+	body := "<h2>Rules</h2><p>" + wikiTitle("Amazons") + "</p>" +
+		"<p>See " + wikiTitle("Amazons") + " for examples.</p>" +
+		"<pre>  one<br>    two\r\n\r\n  three</pre>"
+	page, err := readArticle(gameDetails(body), false)
+	want := "Rules\nSee Wiki for examples.\n  one\n    two\n\n  three"
+	if err != nil || page.text != want || !page.games[testsite.Game] {
+		t.Fatalf("article text %q, want %q, err %v", page.text, want, err)
+	}
+}

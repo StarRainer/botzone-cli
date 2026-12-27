@@ -48,6 +48,59 @@ func (page *article) addWikiTitle(href string) {
 	}
 }
 
+// articleText formats prose and preformatted examples independently of page
+// navigation, game identification and the choice of a wiki source.
+type articleText struct {
+	line       strings.Builder
+	lines      []string
+	inPre      bool
+	hasContent bool
+}
+
+// flush keeps indentation in examples and drops lines containing only wiki
+// navigation. A wiki link embedded in a sentence remains part of that sentence.
+func (w *articleText) flush() {
+	text := w.line.String()
+	w.line.Reset()
+	if w.inPre {
+		text = strings.ReplaceAll(text, "\r\n", "\n")
+	} else {
+		text = strings.TrimSpace(articleSpace.ReplaceAllString(text, " "))
+	}
+	if text != "" && (w.inPre || w.hasContent) {
+		w.lines = append(w.lines, text)
+	}
+	w.hasContent = false
+}
+
+// writeToken preserves line breaks inside examples and separates paragraphs,
+// lists and table rows in the plain-text output.
+func (w *articleText) writeToken(tag, text string, wikiLink, heading bool) {
+	switch tag {
+	case "":
+		w.line.WriteString(text)
+		if !wikiLink && strings.TrimSpace(text) != "" {
+			w.hasContent = true
+		}
+	case "pre", "/pre":
+		w.flush()
+		w.inPre = tag == "pre"
+	case "br":
+		if w.inPre {
+			w.line.WriteByte('\n')
+		} else {
+			w.flush()
+		}
+	case "th", "td":
+		w.line.WriteByte('\t')
+	default:
+		name := strings.TrimPrefix(tag, "/")
+		if !w.inPre && (heading || name == "p" || name == "li" || name == "tr" || name == "blockquote") {
+			w.flush()
+		}
+	}
+}
+
 // readArticle extracts display text and the evidence needed to identify its
 // game. The wiki API already supplies an article fragment. Botzone's details
 // page also includes navigation outside the main content div.
@@ -55,23 +108,8 @@ func readArticle(src string, wiki bool) (article, error) {
 	page := article{games: map[string]bool{}, titles: map[string]string{}}
 	var contentDepth, skipDepth int
 	var skipTag, linkKind string
-	var inPre, hasContent, inHeading bool
-	var line strings.Builder
-	var lines []string
-	flush := func() {
-		text := line.String()
-		line.Reset()
-		if inPre {
-			// Preserve indentation and blank lines in sample code.
-			text = strings.ReplaceAll(text, "\r\n", "\n")
-		} else {
-			text = strings.TrimSpace(articleSpace.ReplaceAllString(text, " "))
-		}
-		if text != "" && (inPre || hasContent) {
-			lines = append(lines, text)
-		}
-		hasContent = false
-	}
+	var inHeading bool
+	var output articleText
 
 	err := bz.Tokens(src, func(tag string, attrs bz.Attrs, text string) {
 		if skipDepth > 0 {
@@ -120,40 +158,16 @@ func readArticle(src string, wiki bool) (article, error) {
 			}
 		}
 
-		switch tag {
-		case "":
-			line.WriteString(text)
-			if linkKind != "wiki" && strings.TrimSpace(text) != "" {
-				hasContent = true
-			}
-			if !wiki && linkKind == "" && !inHeading {
-				page.prose = append(page.prose, strings.Split(text, "\n")...)
-			}
-		case "pre":
-			flush()
-			inPre = true
-		case "/pre":
-			flush()
-			inPre = false
-		case "br":
-			if inPre {
-				line.WriteByte('\n')
-			} else {
-				flush()
-			}
-		case "th", "td":
-			line.WriteByte('\t')
-		default:
-			if !inPre && (isHeading || name == "p" || name == "li" || name == "tr" || name == "blockquote") {
-				flush()
-			}
+		output.writeToken(tag, text, linkKind == "wiki", isHeading)
+		if tag == "" && !wiki && linkKind == "" && !inHeading {
+			page.prose = append(page.prose, strings.Split(text, "\n")...)
 		}
 	})
-	if err != nil || contentDepth != 0 || skipDepth != 0 || inPre {
+	if err != nil || contentDepth != 0 || skipDepth != 0 || output.inPre {
 		return page, bz.Invalid("Game information is incomplete. Check the original page.")
 	}
-	flush()
-	page.text = strings.Join(lines, "\n")
+	output.flush()
+	page.text = strings.Join(output.lines, "\n")
 	return page, nil
 }
 
