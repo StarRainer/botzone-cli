@@ -10,7 +10,8 @@
   <a href="#在-codex-中使用">使用 Skill</a> ·
   <a href="docs/account.md">账号与提交</a> ·
   <a href="docs/automation.md">脚本调用</a> ·
-  <a href="CONTRIBUTING.md">参与开发</a>
+  <a href="CONTRIBUTING.md">参与开发</a> ·
+  <a href=".github/SECURITY.md">安全报告</a>
 </p>
 
 [Botzone](https://www.botzone.org.cn/) 是游戏 AI 对战平台。你提交的参赛程序叫 **Bot**。用这个非官方命令行工具，可以免登录查规则、看榜单、下载对局，也可以登录后管理 Bot、发布版本或让本地程序参赛。
@@ -98,3 +99,7 @@ botzone skill install --project . --update
 ## 从原 Python 脚本迁移
 
 保留原来的操作名和参数，把脚本名换成命令组。例如 `bot.py versions BOT_ID` 对应 `botzone bot versions BOT_ID`。CLI 与[原版工具](https://github.com/StarRainer/crysta-skills/tree/d0c8c48592c679e7c5e2b1c23646d1dbc1853900/skills/botzone) 共用本机凭据和操作记录。切换前请先[核实未完成的操作](docs/account.md#提交后没有收到结果)。
+
+## 许可证
+
+本项目的 CLI 和随附 Skill 采用 [MIT 许可证](LICENSE)。
