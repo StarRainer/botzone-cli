@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -72,6 +73,13 @@ func TestMain(m *testing.M) {
 	if os.Getenv("BOTZONE_ENGINE_SENTINEL") != "" || os.Getenv("BOTZONE_COOKIE") != "" || os.Getenv("BOTZONE_LOCALAI_KEY") != "" {
 		os.Exit(1)
 	}
+	if mode == "worker" {
+		// Only the worker can acknowledge startup and keep the pipe open.
+		fmt.Println("first\n" + marker)
+		time.Sleep(time.Minute)
+		fmt.Println("worker outlived the test")
+		os.Exit(1)
+	}
 	in := bufio.NewScanner(os.Stdin)
 	if !in.Scan() {
 		os.Exit(1)
@@ -96,18 +104,13 @@ func TestMain(m *testing.M) {
 		fmt.Println("first\n" + marker)
 	case "hang":
 		time.Sleep(time.Minute)
-	case "worker":
-		time.Sleep(1500 * time.Millisecond)
-		os.WriteFile(os.Getenv("GO_ENGINE_WORKER_FILE"), []byte("alive"), 0600)
 	case "wrapper":
-		os.Setenv(helperEnv, "worker")
 		cmd := exec.Command(os.Args[0])
+		cmd.Env = append(os.Environ(), helperEnv+"=worker")
 		cmd.Stdout = os.Stdout
-		cmd.Stdin = strings.NewReader("worker\n")
 		if cmd.Start() != nil {
 			os.Exit(1)
 		}
-		fmt.Println("first\n" + marker)
 	case "error":
 		os.Exit(1)
 	case "size":
@@ -135,8 +138,6 @@ func TestNativeProcess(t *testing.T) {
 	for _, mode := range []string{"once", "persistent", "early", "json", "error", "bad", "size", "hang", "wrapper"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv(helperEnv, mode)
-			file := filepath.Join(t.TempDir(), "worker")
-			t.Setenv("GO_ENGINE_WORKER_FILE", file)
 			protocol := "simple"
 			if mode == "json" {
 				protocol = "json"
@@ -171,11 +172,7 @@ func TestNativeProcess(t *testing.T) {
 					}
 				}
 				if mode == "wrapper" {
-					e.Close()
-					time.Sleep(1750 * time.Millisecond)
-					if _, err := os.Stat(file); !os.IsNotExist(err) {
-						t.Fatal("worker survived")
-					}
+					checkWorkerCleanup(t, e)
 					return
 				}
 				out, err = e.Decide(ctx, "next")
@@ -188,5 +185,32 @@ func TestNativeProcess(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func checkWorkerCleanup(t *testing.T, e *Engine) {
+	t.Helper()
+	p := e.process
+	if p.exit != nil {
+		t.Fatalf("wrapper failed: %v", p.exit)
+	}
+	// Keep the read end open across Close. With the wrapper gone, only the
+	// worker holds a writer, so EOF confirms that group shutdown reached it.
+	defer p.out.Close()
+	p.out = nil
+	e.Close()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := p.reader.ReadByte()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != io.EOF {
+			t.Fatalf("expected EOF from worker, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker still holds stdout after engine shutdown")
 	}
 }

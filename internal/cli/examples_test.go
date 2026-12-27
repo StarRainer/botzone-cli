@@ -3,17 +3,13 @@ package cli
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
-	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"unicode"
 
-	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 	"github.com/spf13/cobra"
 )
 
@@ -25,15 +21,22 @@ func TestOriginalExamples(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer file.Close()
-	ctx := context.Background()
+	client := offlineClient(t)
+	vectors := map[string]bool{}
+	recovery := map[string]bool{}
 	scan := bufio.NewScanner(file)
 	seen := map[string]bool{}
 	for scan.Scan() {
 		var args []string
-		if e = json.Unmarshal(scan.Bytes(), &args); e != nil {
-			t.Fatal(e)
+		if e = json.Unmarshal(scan.Bytes(), &args); e != nil || len(args) < 2 {
+			t.Fatal("invalid example", args, e)
 		}
-		a := newApp(bz.NewClient(ctx), nil, io.Discard, io.Discard)
+		key := strings.Join(args, "\x00")
+		if vectors[key] {
+			t.Fatal("duplicate example", args)
+		}
+		vectors[key] = true
+		a := newApp(client, nil, io.Discard, io.Discard)
 		cmd, _, e := a.root.Find(args)
 		if e != nil || cmd.CommandPath() != "botzone "+strings.Join(args[:2], " ") {
 			t.Fatal(args, e)
@@ -41,18 +44,26 @@ func TestOriginalExamples(t *testing.T) {
 		called := false
 		cmd.RunE = func(c *cobra.Command, _ []string) error { called = true; return nil }
 		a.root.SetArgs(args)
-		if e = a.root.ExecuteContext(ctx); e != nil || !called {
+		if e = a.root.ExecuteContext(client.Ctx); e != nil || !called {
 			t.Fatal(args, e)
 		}
 		seen[cmd.CommandPath()] = true
+		if enabled(cmd, "reconcile") {
+			recovery[cmd.CommandPath()] = true
+		}
 	}
 	if e := scan.Err(); e != nil {
 		t.Fatal(e)
 	}
-	if len(seen) != 45 {
-		t.Fatal("missing command examples", len(seen))
+	if len(vectors) != 90 || len(seen) != 45 {
+		t.Fatalf("got %d examples for %d commands, want 90 for 45", len(vectors), len(seen))
 	}
-	a := newApp(bz.NewClient(ctx), nil, io.Discard, io.Discard)
+	for _, command := range []string{"bot create", "bot publish", "bot repair", "bot edit", "bot delete", "ladder challenge", "ladder join", "ladder leave"} {
+		if !recovery["botzone "+command] {
+			t.Fatal("missing --reconcile example for", command)
+		}
+	}
+	a := newApp(client, nil, io.Discard, io.Discard)
 	for _, group := range a.root.Commands() {
 		for _, cmd := range group.Commands() {
 			if !seen[cmd.CommandPath()] {
@@ -67,25 +78,55 @@ func TestOriginalExamples(t *testing.T) {
 	}
 }
 
-type noNetwork struct{ t *testing.T }
-
-func (n noNetwork) RoundTrip(*http.Request) (*http.Response, error) {
-	n.t.Fatal("unexpected request")
-	return nil, nil
+func TestChallengeHelp(t *testing.T) {
+	n, out, err := execute(t, "ladder", "challenge", "--help")
+	if n != 0 || err != "" || !strings.Contains(out, "challenge BOT_ID TARGET") || !strings.Contains(out, "challenge BOT_ID --reconcile") || strings.Contains(out, "[TARGET]") {
+		t.Fatal(n, out, err)
+	}
 }
+
 func TestInvalidCommandsStayOffline(t *testing.T) {
 	id := strings.Repeat("a", 24)
-	for _, s := range []string{"bot edit ID persistent typo", "bot check Ataxx Demo rs", "bot source ID latest --private", "bot delete ID xxx", "ladder challenge ID highest --wait 120", "ladder board Demo 5", "localai play Demo demo.exe simple me me", "localai key check ID", "localai key --invalid=sentinel", "localai key sentinel", "localai play Demo demo.exe json me ID --key sentinel", "matches list game", "storage delete test.txt --apply ID --apply ID"} {
-		args := strings.Fields(strings.ReplaceAll(s, "ID", id))
-		ctx := context.Background()
-		c := bz.NewClient(ctx)
-		c.Home = filepath.Join(t.TempDir(), "offline")
-		c.Cookie = "sid=offline"
-		c.HTTP.Transport = noNetwork{t}
-		var out bytes.Buffer
-		a := newApp(c, nil, &out, &out)
-		if n := a.run(ctx, args); n == 0 || strings.Contains(out.String(), "sentinel") {
-			t.Fatal(s, n, out.String())
-		}
+	for _, tc := range []struct {
+		command string
+		exit    int
+	}{
+		// Preserve the distinction between validation failures and CLI usage errors.
+		{"bot edit ID persistent typo", 1},
+		{"bot check Ataxx Demo rs", 1},
+		{"bot source ID latest --private", 1},
+		{"bot delete ID xxx", 2},
+		{"ladder challenge ID highest --wait 120", 1},
+		{"ladder challenge ID highest --apply ID --wait 301", 1},
+		{"ladder challenge ID --reconcile --wait 301", 1},
+		{"ladder challenge ID", 2},
+		{"ladder challenge ID ID", 2},
+		{"ladder challenge ID highest --reconcile", 2},
+		{"ladder challenge ID --apply ID --reconcile", 2},
+		{"ladder challenge ID --reconcile --wait 0", 2},
+		{"ladder board Demo 5", 2},
+		{"localai play Demo demo.exe simple me me", 2},
+		{"localai key check ID", 2},
+		{"localai key --invalid=sentinel", 2},
+		{"localai key sentinel", 2},
+		{"localai play Demo demo.exe json me ID --key sentinel", 2},
+		{"matches list game", 2},
+		{"storage delete test.txt --apply ID --apply ID", 2},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			args := strings.Fields(strings.ReplaceAll(tc.command, "ID", id))
+			c := offlineClient(t)
+			c.Cookie = "sid=offline"
+			n, out, err := executeClient(c, args...)
+			if n != tc.exit || err == "" || strings.Contains(out+err, "sentinel") {
+				t.Fatal(n, out, err)
+			}
+			if tc.exit == 1 {
+				var report map[string]any
+				if out != "" || json.Unmarshal([]byte(err), &report) != nil || report["error_code"] != "VALIDATION_FAILED" {
+					t.Fatal(out, err)
+				}
+			}
+		})
 	}
 }
