@@ -1,11 +1,14 @@
 package botzone
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 const opponentOwner = "111111111111111111111111"
@@ -36,8 +39,8 @@ func TestRoster(t *testing.T) {
 	}
 }
 func TestManualChallenge(t *testing.T) {
-	for _, scenario := range []string{"ok", "lost", "wrong-version", "rejected", "reconcile", "invalid-receipt", "changed", "other-choice", "quota"} {
-		t.Run(scenario, func(t *testing.T) {
+	for _, scenario := range []string{"ok", "lost", "wrong-version", "rejected", "reconcile", "invalid-receipt", "changed", "other-choice", "quota", "timeout", "backoff", "lost-timeout"} {
+		run := func(t *testing.T) {
 			s, c := fakeBots(t)
 			s.versions = []string{testVersion}
 			s.ranked = true
@@ -48,7 +51,12 @@ func TestManualChallenge(t *testing.T) {
 			page := rosterHTML()
 			history := strings.NewReplacer("已完成", "回放", `class="version">1`, `class="version">0`, `<a class="username">Guest</a>`, `<a class="smallusername">Alice</a><a class="botname">Demo <span class="version">0</span></a><a href="/game/ranklist/`+testGame+"/"+testOther+`"></a>`).Replace(matchHTML(testMatch))
 			replay := strings.Replace(replayHTML(testMatch), `{"name":"Guest"}`, `{"name":"[Alice]Demo","id":"`+opponentVersion+`"}`, 1)
-			checkLater := scenario == "reconcile"
+			timeout := scenario == "timeout" || scenario == "backoff" || scenario == "lost-timeout"
+			checkLater := scenario == "reconcile" || timeout
+			if timeout {
+				c.wait = NewClient(context.Background()).wait
+			}
+			checks := 0
 			s.extra = func(r *http.Request) (*http.Response, error) {
 				p := r.URL.Path
 				switch {
@@ -61,7 +69,7 @@ func TestManualChallenge(t *testing.T) {
 					}
 					s.posts = append(s.posts, p)
 					switch scenario {
-					case "lost":
+					case "lost", "lost-timeout":
 						return nil, io.EOF
 					case "rejected":
 						return responseFor(200, `{"success":false}`), nil
@@ -75,6 +83,14 @@ func TestManualChallenge(t *testing.T) {
 					return responseFor(200, encode(Object{"success": true, "bot": op.detail(), "table": ""})), nil
 				case p == "/mybots/detail/"+testBot && len(s.posts) > 0:
 					if checkLater {
+						checks++
+						switch scenario {
+						case "timeout", "lost-timeout":
+							<-r.Context().Done()
+							return nil, r.Context().Err()
+						case "backoff":
+							return responseFor(503, ""), nil
+						}
 						return responseFor(429, ""), nil
 					}
 					return responseFor(200, encode(Object{"success": true, "bot": s.detail(), "table": history})), nil
@@ -106,7 +122,21 @@ func TestManualChallenge(t *testing.T) {
 			case "quota":
 				page = strings.Replace(page, "2 / 3", "3 / 3", 1)
 			}
+			start := time.Now()
 			out, e := c.Challenge(q)
+			if timeout {
+				status := Report(e)
+				wantChecks := 1
+				if scenario == "backoff" {
+					wantChecks = 2
+				}
+				if elapsed := time.Since(start); elapsed != time.Second || checks != wantChecks || status["status"] != "pending" || status["phase"] != "verify" || !same(status["next_command"], q.next()) {
+					t.Fatal(elapsed, checks, status)
+				}
+				if scenario != "lost-timeout" && status["match_id"] != testMatch {
+					t.Fatal("missing receipt", status)
+				}
+			}
 			switch scenario {
 			case "other-choice", "changed":
 				if e == nil || len(s.posts) != 0 {
@@ -138,7 +168,7 @@ func TestManualChallenge(t *testing.T) {
 				q.Reconcile = true
 				checkLater = false
 				out, e = c.Challenge(q)
-				if scenario == "reconcile" {
+				if scenario == "reconcile" || scenario == "timeout" || scenario == "backoff" {
 					if e != nil || out["event"] != "verified" {
 						t.Fatal(e, out)
 					}
@@ -149,6 +179,7 @@ func TestManualChallenge(t *testing.T) {
 			if len(s.posts) != 1 {
 				t.Fatal("unexpected submissions", s.posts)
 			}
-		})
+		}
+		t.Run(scenario, func(t *testing.T) { synctest.Test(t, run) })
 	}
 }

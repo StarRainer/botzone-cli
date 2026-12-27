@@ -2,11 +2,34 @@ package botzone
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 const pageSize = 30
+
+var rankLocation = regexp.MustCompile("^(/game/ranklist/[a-f0-9]{24})(?:[?]page=([0-9]{1,7}))?#([a-f0-9]{24})$")
+
+func rankPage(path, id, location string) (int, bool) {
+	m := rankLocation.FindStringSubmatch(strings.TrimPrefix(location, Site))
+	if m == nil || m[1] != path || m[3] != id {
+		return 0, false
+	}
+	if m[2] == "" {
+		return 0, true
+	}
+	n, err := strconv.Atoi(m[2])
+	return n, err == nil
+}
+
+func rankPath(path string, n int) string {
+	if n == 0 {
+		return path
+	}
+	return fmt.Sprintf("%s?page=%d", path, n)
+}
 
 func leaders(rows []row, first int) ([]Object, error) {
 	entries := []Object{}
@@ -41,10 +64,7 @@ func (c *Client) Board(game string, start, end int) (Object, error) {
 	sources := []string{}
 	seen := map[string]bool{}
 	for n := (start - 1) / pageSize; len(bots) < limit; n++ {
-		u := path
-		if n != 0 {
-			u += fmt.Sprintf("?page=%d", n)
-		}
+		u := rankPath(path, n)
 		src, e := c.public(u)
 		if e != nil {
 			return nil, e
@@ -85,13 +105,20 @@ func (c *Client) LadderStatus(id string) (Object, error) {
 		path := "/game/ranklist/" + info.String("game_id")
 		u := path + "/" + id
 		first := 1
-		src, e := c.public(u)
-		if ErrorCode(e) == "RANKING_PAGE" {
-			n := Report(e).Int("page")
+		resp, e := c.exchange(request{path: u})
+		if e != nil {
+			n, ok := rankPage(path, id, resp.Header.Get("Location"))
+			if !ok {
+				return nil, e
+			}
 			first += n * pageSize
-			u = fmt.Sprintf("%s?page=%d", path, n)
-			src, e = c.public(u)
+			u = rankPath(path, n)
+			resp, e = c.exchange(request{path: u})
+			if e != nil {
+				return nil, e
+			}
 		}
+		src, e := decodePage(resp.Body, false)
 		if e != nil {
 			return nil, e
 		}

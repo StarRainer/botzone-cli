@@ -41,7 +41,8 @@ func (a *app) challenge(g *cobra.Command) {
 	}
 	cmd := a.command(g, "opponents [BOT_ID] [TARGET]", "List eligible opponents and quota without starting a match", 0, 2, selectTarget)
 	flagOnce(cmd.Flags(), "game", "Choose a game with exactly one owned Bot")
-	cmd = a.command(g, "challenge BOT_ID [TARGET]", "Preview a challenge by opponent ID or highest, lowest, above, below. Strategies reselect at submission.", 1, 2, selectTarget)
+	cmd = a.command(g, "challenge BOT_ID TARGET [--apply ACCOUNT_ID [--wait SECONDS]]\n  botzone ladder challenge BOT_ID --reconcile [--wait SECONDS]", "Preview a challenge by opponent ID or highest, lowest, above, below. Strategies reselect at submission.", 1, 2, selectTarget)
+	cmd.DisableFlagsInUseLine = true
 	writeFlags(cmd, true)
-	flagOnce(cmd.Flags(), "wait", "Seconds to wait for a receipt after applying or reconciling (default 60, maximum 300)")
+	flagOnce(cmd.Flags(), "wait", "Verification time limit in seconds with --apply or --reconcile (default 60, maximum 300)")
 }

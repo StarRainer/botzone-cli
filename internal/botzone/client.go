@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -30,12 +29,12 @@ type Client struct {
 	Cookie string
 	last   [2]time.Time
 	delay  time.Duration
-	sleep  func(time.Duration) error
+	wait   func(context.Context, time.Duration) error
 }
 
 func NewClient(ctx context.Context) *Client {
 	c := &Client{Ctx: ctx, Home: stateRoot(), HTTP: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, delay: 500 * time.Millisecond}
-	c.sleep = func(d time.Duration) error {
+	c.wait = func(ctx context.Context, d time.Duration) error {
 		t := time.NewTimer(d)
 		defer t.Stop()
 		select {
@@ -46,6 +45,10 @@ func NewClient(ctx context.Context) *Client {
 		}
 	}
 	return c
+}
+
+func (c *Client) sleep(d time.Duration) error {
+	return c.wait(c.Ctx, d)
 }
 
 type response struct {
@@ -99,23 +102,6 @@ func ReadBounded(r *http.Response, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-var rankLocation = regexp.MustCompile("^(/game/ranklist/[a-f0-9]{24})/([a-f0-9]{24})$")
-
-func rankPage(path, location string) *Problem {
-	m := rankLocation.FindStringSubmatch(path)
-	if len(m) == 0 {
-		return nil
-	}
-	pm := regexp.MustCompile("^" + m[1] + "(?:[?]page=([0-9]{1,7}))?#" + m[2] + "$").FindStringSubmatch(strings.TrimPrefix(location, Site))
-	if len(pm) == 0 {
-		return nil
-	}
-	n := 1
-	if pm[1] != "" {
-		n, _ = strconv.Atoi(pm[1])
-	}
-	return Issue("RANKING_PAGE", "read", "Use the validated public ranking page.", Object{"page": n})
-}
 func (c *Client) exchange(q request) (response, error) {
 	var zero response
 	if q.origin == "" {
@@ -154,6 +140,9 @@ func (c *Client) exchange(q request) (response, error) {
 	}
 	c.last[bucket] = time.Now()
 	for attempt := 1; attempt <= 3; attempt++ {
+		if err := c.Ctx.Err(); err != nil {
+			return zero, err
+		}
 		ctx, cancel := context.WithTimeout(c.Ctx, timeout)
 		req, err := http.NewRequestWithContext(ctx, method, q.origin+q.path, bytes.NewReader(q.data))
 		if err != nil {
@@ -204,12 +193,11 @@ func (c *Client) exchange(q request) (response, error) {
 			if private && (status == 401 || status == 403 || !write && status >= 300 && status < 400) {
 				return zero, AuthRequired(phase)
 			}
-			if !private && status == 302 {
-				if p := rankPage(q.path, resp.Header.Get("Location")); p != nil {
-					return zero, p
-				}
-			}
 			info["http_status"] = status
+			if !private && q.origin == Site && status == http.StatusFound && len(resp.Header.Values("Location")) == 1 {
+				// Let the caller validate the destination. Never follow it automatically.
+				return response{Header: resp.Header}, Issue("HTTP_ERROR", phase, "Botzone HTTP 302", info, Object{"attempts": attempt})
+			}
 			retry = status == 408 || status == 502 || status == 503 || status == 504
 			if after := RetryAfter(resp.Header); after != nil {
 				info["retry_after"] = after
@@ -244,6 +232,9 @@ func (c *Client) page(path string, private bool) (string, error) {
 	if e != nil {
 		return "", e
 	}
+	return decodePage(b, private)
+}
+func decodePage(b []byte, private bool) (string, error) {
 	if !utf8.Valid(b) {
 		return "", Invalid("Could not parse the Botzone page.")
 	}

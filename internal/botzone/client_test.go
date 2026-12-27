@@ -36,7 +36,7 @@ func offline(t *testing.T, f roundTrip) *Client {
 	c := NewClient(context.Background())
 	c.Home = filepath.Join(t.TempDir(), "个人 目录", "crystaskills")
 	c.Cookie = "sid=synthetic"
-	c.sleep = func(time.Duration) error { return nil }
+	c.wait = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 	c.delay = 0
 	if f == nil {
 		f = func(r *http.Request) (*http.Response, error) {

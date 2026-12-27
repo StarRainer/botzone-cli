@@ -1,6 +1,7 @@
 package botzone
 
 import (
+	"context"
 	"net/url"
 	"slices"
 	"time"
@@ -101,9 +102,13 @@ func (c *Client) follow(q LadderRequest, x ladderTarget, record Object) (Object,
 	if record["event"] == "verified" || record["event"] == "rejected" {
 		return record, nil
 	}
+	ctx, cancel := context.WithTimeout(c.Ctx, time.Duration(q.Wait)*time.Second)
+	defer cancel()
+	probe := *c
+	probe.Ctx = ctx
 	if record["event"] == "sending" {
 		result := record.Clone().With(Object{"event": "uncertain", "submitted": nil})
-		ids, e := c.recentIDs(q.BotID, x.uid)
+		ids, e := probe.recentIDs(q.BotID, x.uid)
 		if e != nil {
 			return result.With(ErrorInfo(e)).With(Object{"phase": "verify", "warning": "Could not confirm the receipt or ladder record. Check later with --reconcile. Do not resubmit."}), nil
 		}
@@ -115,12 +120,15 @@ func (c *Client) follow(q LadderRequest, x ladderTarget, record Object) (Object,
 		}
 		return result.With(Object{"unconfirmed_ids": extra, "warning": "No verifiable receipt. Check the ladder history before starting another match."}), nil
 	}
-	deadline := time.Now().Add(time.Duration(q.Wait) * time.Second)
+	deadline, _ := ctx.Deadline()
 	result := record.Clone()
 	for {
-		confirmed, e := c.verifyChallenge(q, x.uid, record)
+		confirmed, e := probe.verifyChallenge(q, x.uid, record)
 		if e != nil {
 			return result.With(ErrorInfo(e)).With(Object{"phase": "verify", "warning": "Receipt saved, but verification failed or was rate limited. Check later with --reconcile. Do not resubmit."}), nil
+		}
+		if ctx.Err() != nil {
+			return result, nil
 		}
 		if confirmed != nil {
 			result.With(confirmed)
@@ -131,7 +139,7 @@ func (c *Client) follow(q LadderRequest, x ladderTarget, record Object) (Object,
 		if time.Now().Add(5 * time.Second).After(deadline) {
 			return result, nil
 		}
-		if e = c.sleep(5 * time.Second); e != nil {
+		if e = probe.sleep(5 * time.Second); e != nil {
 			return result, nil
 		}
 	}
