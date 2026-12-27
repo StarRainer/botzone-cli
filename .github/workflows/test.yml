@@ -97,7 +97,7 @@ jobs:
           GOPROXY: 'off'
         run: go test -count=1 -timeout=2m ./cmd/botzone
 
-      - name: Run offline unit and integration tests
+      - name: Test platform commands and the bundled skill offline
         env:
           GOPROXY: 'off'
         run: |
@@ -106,7 +106,7 @@ jobs:
             packages="$(go list ./internal/... | grep -v '/testsite$' | paste -sd, -)"
             flags+=("-coverpkg=$packages" "-coverprofile=$RUNNER_TEMP/coverage.out")
           fi
-          go test -count=1 -shuffle=on -timeout=5m "${flags[@]}" ./internal/...
+          go test -count=1 -shuffle=on -timeout=5m "${flags[@]}" ./internal/... ./skills/...
 
       - name: Summarize statement coverage
         if: runner.os == 'Linux'
