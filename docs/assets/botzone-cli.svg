@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1120" height="244" viewBox="0 0 1120 244" role="img" aria-labelledby="title desc">
   <title id="title">Botzone CLI</title>
-  <desc id="desc">The command botzone bot list, alongside a board with blue and orange pieces.</desc>
+  <desc id="desc">Botzone CLI beside a board with blue and orange pieces.</desc>
   <defs>
     <linearGradient id="sky" x2="1" y2=".4">
       <stop stop-color="#edf6ff"/>
@@ -25,13 +25,7 @@
   </defs>
 
   <rect width="1120" height="244" rx="20" fill="url(#sky)"/>
-  <text x="64" y="115" fill="#102f63" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="90" font-weight="700" letter-spacing="-3">Botzone<tspan fill="#1461ed"> CLI</tspan></text>
-  <g transform="translate(69 145)">
-    <rect width="375" height="57" rx="12" fill="#fff" fill-opacity=".88"/>
-    <path d="M23 21l9 8-9 8" stroke="#1461ed" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-    <text x="50" y="38" font-family="Consolas, Menlo, monospace" font-size="28" fill="#163765">botzone bot list</text>
-  </g>
-
+  <text x="70" y="157" fill="#102f63" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="100" font-weight="700" letter-spacing="-3">Botzone<tspan fill="#1461ed"> CLI</tspan></text>
   <g transform="translate(851 12)">
     <path fill="#5198db" opacity=".18" d="M-193 117L0 12l193 105L0 222z"/>
     <path fill="#438ceb" d="M-192 104l192 104 192-104v9L0 217l-192-104z"/>
