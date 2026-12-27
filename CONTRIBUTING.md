@@ -23,6 +23,17 @@ go build ./cmd/botzone
 3. [matches.List](internal/matches/matchlist.go) 解析游戏或 Bot 范围，`Recent` 负责翻页、筛选与去重。公开查询按需调用 [game](internal/game) 或 [bot/query](internal/bot/query)。
 4. [replay.go](internal/matches/replay.go) 读取回放，[download.go](internal/matches/download.go) 核对已有文件并保存新下载的 JSON。对照 [testsite/pages.go](internal/testsite/pages.go) 的合成页面和 [matches 测试](internal/matches/matches_test.go) 看失败路径。
 
+### 一次修改中断后，谁来核实？
+
+以修改 Bot 设置为例。关键约束是同一笔修改只发送一次，即使上一次请求没有收到回复。
+
+1. [参数解析](internal/cli/write.go) 把 `--apply ACCOUNT_ID` 读进 `ApplyAccountID`。省略它时通常生成预览，带 `--reconcile` 时核实已有记录。两者不能同时使用。
+2. [变更入口](internal/bot/changes.go) 读取当前账号和设置，核对预览。只有 `submitChange` 可以发送修改请求。发送前先记录待核实的操作。
+3. 断线后，[bot pending](internal/cli/pending.go) 通过 [Bot 和天梯记录汇总](internal/bot/pending.go) 给出 `next_command`。带 `--reconcile` 的请求直接进入[核实流程](internal/bot/confirm.go)，不会再次提交表单。
+4. 对照 [Bot 回执测试](internal/bot/changes_test.go) 和 [天梯命令测试](internal/cli/ladder_test.go)。它们模拟响应丢失、检查提交次数，并验证旧的本机记录还能被发现。
+
+文件上传单独由 [storage](internal/storage/upload.go) 管理。若中断发生在创建目录时，先核实目录。文件可能已送达时再比对原始文件的摘要。
+
 ## 各包的职责
 
 | `internal/` 下的包 | 修改场景 |
@@ -38,6 +49,16 @@ go build ./cmd/botzone
 | [testsite](internal/testsite) | 测试专用的合成页面与模拟站点 |
 
 依赖关系按读写职责划分。天梯、回放和本机对战通过 `bot/query` 查询 Bot。Bot 和天梯都依赖 `operations` 做冲突检查，两个业务包无需互相导入。
+
+### 从任务定位文件
+
+| 任务 | 先读这里 | 需要区分的概念 |
+| --- | --- | --- |
+| 查版本或比较源码 | [版本元数据](internal/bot/query/versions.go) · [版本历史](internal/bot/query/history.go) · [源码和差异](internal/bot/query/source.go) | 同一 Bot 可以有多个版本，版本序号从 0 开始。上榜版本可能早于最新版 |
+| 查对手和计分记录 | [候选表](internal/ladder/roster.go) · [选人](internal/ladder/opponents.go) · [计分历史](internal/ladder/history.go) | 名单来自页面，选人还要核实实时排名和资格 |
+| 动作中断后查结果 | [发布证据](internal/bot/evidence.go) · [设置修复](internal/bot/repair.go) · [挑战核实](internal/ladder/verification.go) | 远端回执、已核实的结果、需要继续修复的设置是三种不同的信息 |
+| 调试本地 Bot | [线上对局转发](internal/localai/play.go) · [本机进程](internal/engine/engine.go) · [协议](internal/engine/protocol.go) | LocalAI 会在平台创建对局。引擎负责读写本机程序，走法送达不明时只能继续查询 |
+| 调整存储行为 | [路径约束](internal/storage/paths.go) · [目录](internal/storage/directory.go) · [目录树操作](internal/storage/tree.go) | 重命名只接收新名称，移动接收完整相对路径 |
 
 ## 修改命令时
 

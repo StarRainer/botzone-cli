@@ -36,10 +36,12 @@ botzone bot check Amazons Demo rs simple player.rs
 botzone bot create Amazons Demo rs simple player.rs
 ```
 
-**第三步，决定是否提交。** 预览返回 `dry_run: true`。核对 `account_id`、游戏、名称、`sha256`、`open_source`、`simple_io` 和 `persistent`。`ready_to_submit` 为 `true` 且确认要提交后，在**同一终端或任务、10 分钟内**给原预览命令追加 `--apply ACCOUNT_ID`，把 `ACCOUNT_ID` 替换成已核对的账号 ID。源码、设置或远端状态改变时请重新预览。
+**第三步，决定是否提交。** 预览返回 `dry_run: true`。核对 `account_id`、游戏、名称、`sha256`、`open_source`、`simple_io` 和 `persistent`。`simple_io` 表示使用简化输入输出协议，`persistent` 表示让同一个 Bot 进程连续处理多个回合。
+
+`ready_to_submit` 为 `true` 且确认要提交后，在**同一终端或任务、10 分钟内**给原预览命令追加 `--apply ACCOUNT_ID`，把 `ACCOUNT_ID` 替换成已核对的账号 ID。源码、设置或远端状态改变时请重新预览。
 
 > [!WARNING]
-> 公开源码、给开源 Bot 继续公开发版、删除整个 Bot、递归删除非空目录和承担积分重置风险都要单独确认。根据预览提示使用 `--public`、确认码或积分风险选项。不要把这些选项加入默认脚本。
+> 公开源码、给开源 Bot 继续公开发版、删除整个 Bot、递归删除非空目录和承担积分重置风险都要单独确认。根据预览提示使用 `--public`、确认码或积分风险选项。同一任务对同一路径重新预览其他操作后，原删除码会失效。不要把这些选项加入默认脚本。
 
 ## 提交后没有收到结果
 
@@ -49,7 +51,8 @@ botzone bot create Amazons Demo rs simple player.rs
 | --- | --- |
 | 创建、发布、修改、删除 Bot 或变更天梯 | 在原环境运行 `botzone bot pending`，核对账号与 `operations` 内的目标。按 `next_command` 核实，带 `--reconcile` 的命令不会重发原操作 |
 | 提交已成功但设置仍有差异 | 检查 `differences` 和 `repairable`。提示 `bot repair` 时先预览修复内容，再决定是否执行 |
-| 上传文件 | `botzone storage usage` 查看 `pending_uploads`，再用 `botzone storage verify LOCAL REMOTE` 比较原始文件的大小和 SHA-256 |
+| 上传前创建目录时中断（`phase=mkdir`） | 此时还没有发送文件。检查 `directory`，按 `next_command` 列出父目录，核实子目录是否已创建 |
+| 文件可能已发出 | `botzone storage usage` 查看 `pending_uploads`，再用 `botzone storage verify LOCAL REMOTE` 比较原始文件的大小和 SHA-256 |
 | 修改资料或移动文件 | 用 `botzone profile info` 或 `botzone storage list` 核对现状，移动文件时检查原路径和目标路径 |
 
 看到冲突或无法确认目标时，先到平台人工核对。切勿直接删除待核实记录。脚本应把 `next_command` 当参数数组传给进程，具体见[脚本调用](automation.md)。

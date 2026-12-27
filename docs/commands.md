@@ -29,6 +29,8 @@ botzone matches detail MATCH_ID
 botzone matches download ./replays MATCH_ID
 ```
 
+一局对战（`match`）包含多个席位（`seat`）。回放里的 Bot 席位可能用 `player_id` 标记**实际出战的版本**。查程序用 `bot_id`，查账号用 `account_id`，比对版本用 `version_id`。
+
 `detail` 把回放写到标准输出。`download` 在目录后接受一个或多个对局 ID，每局保存成一个 JSON 文件。如何翻页及处理失败见[批量下载](automation.md#批量下载)。
 
 ## 看 Bot 的版本差异
@@ -45,7 +47,7 @@ botzone bot export BOT_ID ./history 0 1
 botzone matches list bot BOT_ID 20 --version 0
 ```
 
-源码示例假设你有权读取对应版本，最后的 `export` 示例需要至少两个版本。`diff` 在末尾加文件路径可以保存差异。读取自己的闭源 Bot 要加 `--private`，其中 `source` 和 `diff` 必须指定尚不存在的输出文件，例如 `botzone bot diff BOT_ID 0 latest ./changes.diff --private`。
+源码示例假设你有权读取对应版本，最后的 `export` 示例需要至少两个版本。`diff` 需要两个非空版本参数，在末尾加文件路径可以保存差异。读取自己的闭源 Bot 要加 `--private`，其中 `source` 和 `diff` 必须指定尚不存在的输出文件，例如 `botzone bot diff BOT_ID 0 latest ./changes.diff --private`。
 
 ## 管理账号和参赛程序
 
@@ -69,6 +71,17 @@ botzone ladder status BOT_ID
 botzone ladder history BOT_ID
 botzone ladder opponents BOT_ID
 ```
+
+榜单的 `score` 是天梯积分，对局记录里的 `score` 是这一局的得分。用 `ladder status` 的 `ranked_version` 查看上榜版本，`latest_on_ladder` 会告诉你最新版是否已上榜。
+
+选人范围限于当前可挑战的对手。假设你排第 10 名，可挑战第 2、8、12、15 名，四种策略会这样选择。
+
+| 选人策略 | 选择依据 | 本例结果 |
+| --- | --- | --- |
+| `highest` | 排名最高 | 第 2 名 |
+| `above` | 排在你前面且离你最近 | 第 8 名 |
+| `below` | 排在你后面且离你最近 | 第 12 名 |
+| `lowest` | 排名最低 | 第 15 名 |
 
 `join`、`challenge`、`leave` 分别预览上榜、挑战和退榜。执行前阅读[积分风险](account.md#天梯和本机对战)。
 

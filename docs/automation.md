@@ -50,4 +50,6 @@ botzone matches download ./replays MATCH_ID_1 MATCH_ID_2
 
 同一次操作如果由多个进程完成，给它们设置相同且唯一的 `BOTZONE_TASK_ID`，其他任务使用新值。保留预览与提交的参数、环境和账号。涉及公开源码、积分或删除时，参照[操作指南](account.md#提交第一个-bot)逐项确认。
 
-遇到 `WRITE_UNKNOWN` 时停止自动提交，先[核实结果](account.md#提交后没有收到结果)。检查 `next_command` 的命令、目标和参数后，按数组直接调用可执行文件。第一项是程序名，其余每项各是一个参数。不要拼成一条 Shell 命令，描述或路径里可能包含空格和特殊字符。
+**提交后先看状态。** 如果 `status` 是 `pending`，或 `error_code` 是 `WRITE_UNKNOWN`，停止自动提交，先[核实结果](account.md#提交后没有收到结果)。例如计分挑战可能同时返回 `status=pending` 和 `error_code=RATE_LIMITED`。等限流解除后，只核实原挑战。遇到 `AUTH_REQUIRED` 时先恢复原账号的登录状态。
+
+检查 `next_command` 的命令、目标和参数后，按数组直接调用可执行文件。第一项是程序名，其余每项各是一个参数。不要拼成一条 Shell 命令，描述或路径里可能包含空格和特殊字符。
