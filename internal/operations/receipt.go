@@ -2,101 +2,120 @@ package operations
 
 import bz "github.com/StarRainer/botzone-cli/internal/botzone"
 
-func identifier(v any) any {
-	if m := bz.AsObject(v); m != nil {
-		return m["_id"]
+// Botzone can return a reference as an ID or as an object with an _id field.
+func identifier(value any) any {
+	if object := bz.AsObject(value); object != nil {
+		return object["_id"]
 	}
-	return v
+	return value
 }
 
 // Receipt checks the server's Bot and version identifiers against the approved plan.
 func Receipt(data, plan bz.Object) bz.Object {
 	result := bz.Object{}
-	bad := func() { result["receipt_conflict"] = true }
+	markConflict := func() { result["receipt_conflict"] = true }
 	bot := data.Map("bot")
-	if _, ok := data["bot"]; ok && bot == nil {
-		bad()
+	if _, present := data["bot"]; present && bot == nil {
+		markConflict()
 	}
-	pin := func(k string, v, want any) {
-		s, _ := v.(string)
-		if !bz.ValidID(s) || want != nil && want != s || result[k] != nil && result[k] != s {
-			bad()
-		} else {
-			result[k] = s
+
+	// The same ID can occur at several levels. Keep the first valid value
+	// and flag disagreements even if the plan had no ID yet.
+	recordID := func(key string, value, expected any) {
+		id, _ := value.(string)
+		conflictsWithPlan := expected != nil && expected != id
+		conflictsWithReceipt := result[key] != nil && result[key] != id
+		if !bz.ValidID(id) || conflictsWithPlan || conflictsWithReceipt {
+			markConflict()
+			return
 		}
+		result[key] = id
 	}
-	for _, r := range []bz.Object{data, bot} {
-		for _, k := range []string{"botid", "bot_id"} {
-			if v, ok := r[k]; ok {
-				pin("response_id", v, plan["bot_id"])
+	for _, source := range []bz.Object{data, bot} {
+		for _, key := range []string{"botid", "bot_id"} {
+			if id, present := source[key]; present {
+				recordID("response_id", id, plan["bot_id"])
 			}
 		}
-		if v, ok := r["version_id"]; ok {
-			pin("version_id", v, plan["version_id"])
+		if id, present := source["version_id"]; present {
+			recordID("version_id", id, plan["version_id"])
 		}
-		for k, expected := range map[string]string{"author_id": "account_id", "game_id": "game_id"} {
-			if v, ok := r[k]; ok && !bz.Same(v, plan[expected]) {
-				bad()
+		for key, planKey := range map[string]string{"author_id": "account_id", "game_id": "game_id"} {
+			if value, present := source[key]; present && !bz.Same(value, plan[planKey]) {
+				markConflict()
 			}
 		}
 	}
-	if v, ok := bot["_id"]; ok {
-		pin("response_id", v, plan["bot_id"])
+	if id, present := bot["_id"]; present {
+		recordID("response_id", id, plan["bot_id"])
 	}
-	if v, ok := bot["user"]; ok && identifier(v) != plan["account_id"] {
-		bad()
+	if user, present := bot["user"]; present && identifier(user) != plan["account_id"] {
+		markConflict()
 	}
-	if v, ok := bot["game"]; ok && identifier(v) != plan["game_id"] && identifier(v) != plan["game"] {
-		bad()
+	if game, present := bot["game"]; present && identifier(game) != plan["game_id"] && identifier(game) != plan["game"] {
+		markConflict()
 	}
-	if v, ok := bot["name"]; ok && v != plan["name"] {
-		bad()
+	if name, present := bot["name"]; present && name != plan["name"] {
+		markConflict()
 	}
-	if v, ok := bot["extension"]; ok && plan["language"] != nil && v != plan["language"] {
-		bad()
+	if extension, present := bot["extension"]; present && plan["language"] != nil && extension != plan["language"] {
+		markConflict()
 	}
-	expected := plan
-	if plan.Map("after") != nil {
-		expected = plan.Map("after")
-	} else if plan.Map("settings") != nil {
-		expected = plan.Map("settings")
+
+	settings := plan
+	if after := plan.Map("after"); after != nil {
+		settings = after
+	} else if saved := plan.Map("settings"); saved != nil {
+		settings = saved
 	}
-	if expected["open_source"] == false && bot["opensource"] == true {
+	if settings["open_source"] == false && bot["opensource"] == true {
 		result["visibility_conflict"] = true
-		bad()
+		markConflict()
 	}
-	if _, ok := bot["versions"]; ok {
-		items := bot.List("versions")
-		count := plan.Int("version_count")
-		if count == 0 {
-			count = plan.Int("version") + 1
-			if plan["expected_version"] != nil {
-				count = plan.Int("expected_version") + 1
-			}
-		}
-		if len(items) == 0 || len(items) != count {
-			bad()
+
+	if _, present := bot["versions"]; present {
+		ids := receiptVersionIDs(bot.List("versions"), plan)
+		if len(ids) == 0 {
+			markConflict()
 			return result
 		}
-		ids := []string{}
-		seen := map[string]bool{}
-		for i, v := range items {
-			id, _ := identifier(v).(string)
-			if !bz.ValidID(id) || seen[id] {
-				bad()
-				return result
-			}
-			if order, ok := bz.AsObject(v)["ver"]; ok && !bz.Same(order, i) {
-				bad()
-				return result
-			}
-			ids = append(ids, id)
-			seen[id] = true
+		if plan["version_ids"] != nil && !bz.Same(ids, plan["version_ids"]) {
+			markConflict()
 		}
-		if plan["version_ids"] != nil && !bz.Same(ids, plan["version_ids"]) || plan["base_version_id"] != nil && (count < 2 || ids[count-2] != plan["base_version_id"]) {
-			bad()
+		// A publication must append one version directly after the approved base.
+		if baseID := plan["base_version_id"]; baseID != nil && (len(ids) < 2 || ids[len(ids)-2] != baseID) {
+			markConflict()
 		}
-		pin("version_id", ids[count-1], plan["version_id"])
+		recordID("version_id", ids[len(ids)-1], plan["version_id"])
 	}
 	return result
+}
+
+// receiptVersionIDs returns nil if the version history is incomplete or ambiguous.
+func receiptVersionIDs(items []any, plan bz.Object) []string {
+	count := plan.Int("version_count")
+	if count == 0 {
+		// Botzone numbers versions from zero. A release plan names the new version.
+		count = plan.Int("version") + 1
+		if plan["expected_version"] != nil {
+			count = plan.Int("expected_version") + 1
+		}
+	}
+	if len(items) == 0 || len(items) != count {
+		return nil
+	}
+	ids := make([]string, 0, count)
+	seen := map[string]bool{}
+	for index, item := range items {
+		id, _ := identifier(item).(string)
+		if !bz.ValidID(id) || seen[id] {
+			return nil
+		}
+		if order, present := bz.AsObject(item)["ver"]; present && !bz.Same(order, index) {
+			return nil
+		}
+		ids = append(ids, id)
+		seen[id] = true
+	}
+	return ids
 }

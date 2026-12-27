@@ -1,3 +1,4 @@
+// Package fileio reads bounded local inputs and saves downloads without overwriting files.
 package fileio
 
 import (
@@ -11,53 +12,61 @@ import (
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 )
 
-func Digest(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }
+func Digest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
 
+// SaveNew resolves the parent directory but leaves the final name untouched.
+// WriteAtomic must fail if anything already occupies that name.
 func SaveNew(path string, data []byte) (string, error) {
 	dir := filepath.Dir(path)
-	if e := os.MkdirAll(dir, 0700); e != nil {
-		return "", e
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
 	}
-	abs, e := filepath.Abs(dir)
-	if e != nil {
-		return "", e
+	absolute, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
 	}
-	abs, e = filepath.EvalSymlinks(abs)
-	if e != nil {
-		return "", e
+	directory, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return "", err
 	}
-	p := filepath.Join(abs, filepath.Base(path))
-	if e = bz.WriteAtomic(p, data, false); e != nil {
-		return "", e
+	destination := filepath.Join(directory, filepath.Base(path))
+	if err = bz.WriteAtomic(destination, data, false); err != nil {
+		return "", err
 	}
-	return p, nil
+	return destination, nil
 }
 
 func ReadLocal(path string, limit int64) ([]byte, error) {
-	st, e := os.Stat(path)
-	if e != nil || !st.Mode().IsRegular() {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
 		return nil, bz.Invalid("Choose a regular local file.")
 	}
-	f, e := os.Open(path)
-	if e != nil {
-		return nil, e
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
 	}
-	defer f.Close()
-	b, e := io.ReadAll(io.LimitReader(f, limit+1))
-	if e != nil {
-		return nil, e
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
 	}
-	if int64(len(b)) > limit {
+	if int64(len(data)) > limit {
 		return nil, bz.Invalid("File exceeds the read limit.")
 	}
-	return b, nil
+	return data, nil
 }
 
-func Metadata(data []byte) bz.Object { return bz.Object{"bytes": len(data), "sha256": Digest(data)} }
+func Metadata(data []byte) bz.Object {
+	return bz.Object{"bytes": len(data), "sha256": Digest(data)}
+}
 
 var digestRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-func HasDigest(m bz.Object) bool {
-	n, ok := bz.Number(m["bytes"])
-	return ok && n >= 0 && digestRE.MatchString(m.String("sha256"))
+// HasDigest checks the shape of saved metadata without reading the file.
+func HasDigest(metadata bz.Object) bool {
+	size, ok := bz.Number(metadata["bytes"])
+	return ok && size >= 0 && digestRE.MatchString(metadata.String("sha256"))
 }

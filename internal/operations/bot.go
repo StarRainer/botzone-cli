@@ -1,3 +1,4 @@
+// Package operations checks local write records shared by Bot and ladder commands.
 package operations
 
 import (
@@ -13,56 +14,106 @@ import (
 	opstate "github.com/StarRainer/botzone-cli/internal/state"
 )
 
-var SettingKeys = map[string]string{"description": "description", "protocol": "simple_io", "visibility": "open_source", "persistent": "persistent"}
+// SettingKeys maps editable CLI fields to the settings stored in a plan.
+var SettingKeys = map[string]string{
+	"description": "description",
+	"protocol":    "simple_io",
+	"visibility":  "open_source",
+	"persistent":  "persistent",
+}
 
 var OperationID = regexp.MustCompile(`^release-[a-f0-9]{24}$`)
 
-func LoadBot(path, uid string) (bz.Object, error) {
-	state, e := opstate.LoadState(path, uid, true)
-	if e != nil || state == nil {
-		return state, e
+// LoadBot verifies the record against both the account and the filename before
+// allowing another command to use it for conflict detection or recovery.
+func LoadBot(path, accountID string) (bz.Object, error) {
+	record, err := opstate.LoadState(path, accountID, true)
+	if err != nil || record == nil {
+		return record, err
 	}
-	p := state.Map("plan")
-	if !bz.ValidID(p.String("game_id")) || p.String("name") == "" || state["repair_status"] != nil && !slices.Contains([]string{"sending", "submitted", "rejected"}, state.String("repair_status")) {
+	plan := record.Map("plan")
+	if !bz.ValidID(plan.String("game_id")) || plan.String("name") == "" {
 		return nil, opstate.InvalidPending()
 	}
-	for _, k := range []string{"response_id", "observed_id"} {
-		if state[k] != nil && !bz.ValidID(state.String(k)) {
+	if record["repair_status"] != nil {
+		statuses := []string{"sending", "submitted", "rejected"}
+		if !slices.Contains(statuses, record.String("repair_status")) {
 			return nil, opstate.InvalidPending()
 		}
 	}
+	for _, key := range []string{"response_id", "observed_id"} {
+		if record[key] != nil && !bz.ValidID(record.String(key)) {
+			return nil, opstate.InvalidPending()
+		}
+	}
+
 	stem := strings.TrimSuffix(filepath.Base(path), ".json")
-	if p["action"] == "create" {
-		if id, ok := p["bot_id"]; !ok || id != nil || p.String("game") == "" || opstate.CreationKey(p.String("game"), p.String("name")) != stem {
-			return nil, opstate.InvalidPending()
-		}
-	} else if !bz.ValidID(p.String("bot_id")) || p["bot_id"] != stem {
+	if !matchesBotFilename(plan, stem) {
 		return nil, opstate.InvalidPending()
 	}
-	switch p.String("action") {
+	switch plan.String("action") {
 	case "create", "publish":
-		version, ok := bz.Number(p["expected_version"])
-		base, has := p["base_version_id"]
-		if !ok || !has || !bz.HasSettings(p) || !fileio.HasDigest(p) || p.String("language") == "" || p.String("description") == "" || !OperationID.MatchString(state.String("operation_id")) {
-			return nil, opstate.InvalidPending()
-		}
-		if p["action"] == "create" && (base != nil || version != 0) || p["action"] == "publish" && (!bz.ValidID(p.String("base_version_id")) || version <= 0) {
+		if !validRelease(plan, record.String("operation_id")) {
 			return nil, opstate.InvalidPending()
 		}
 	case "edit", "delete":
-		ids := p.List("version_ids")
-		if len(ids) == 0 || len(ids) != p.Int("version_count") || !bz.HasSettings(p.Map("settings")) || !bz.ValidID(p.String("version_id")) || !slices.Contains(ids, p["version_id"]) || p["action"] == "edit" && (!bz.HasSettings(p.Map("after")) || SettingKeys[p.String("field")] == "") {
+		if !validBotChange(plan) {
 			return nil, opstate.InvalidPending()
-		}
-		for _, v := range ids {
-			if s, ok := v.(string); !ok || !bz.ValidID(s) {
-				return nil, opstate.InvalidPending()
-			}
 		}
 	default:
 		return nil, opstate.InvalidPending()
 	}
-	return state, nil
+	return record, nil
+}
+
+func matchesBotFilename(plan bz.Object, stem string) bool {
+	if plan["action"] != "create" {
+		return bz.ValidID(plan.String("bot_id")) && plan["bot_id"] == stem
+	}
+	// A new Bot has no server ID yet. Its record uses the game and Bot name
+	// and must explicitly store a null bot_id.
+	botID, present := plan["bot_id"]
+	game := plan.String("game")
+	return present && botID == nil && game != "" && opstate.CreationKey(game, plan.String("name")) == stem
+}
+
+func validRelease(plan bz.Object, operationID string) bool {
+	if !bz.HasSettings(plan) || !fileio.HasDigest(plan) || !OperationID.MatchString(operationID) {
+		return false
+	}
+	if plan.String("language") == "" || plan.String("description") == "" {
+		return false
+	}
+
+	version, validVersion := bz.Number(plan["expected_version"])
+	baseID, hasBase := plan["base_version_id"]
+	if !validVersion || !hasBase {
+		return false
+	}
+	if plan["action"] == "create" {
+		return baseID == nil && version == 0
+	}
+	return bz.ValidID(plan.String("base_version_id")) && version > 0
+}
+
+func validBotChange(plan bz.Object) bool {
+	ids := plan.List("version_ids")
+	if len(ids) == 0 || len(ids) != plan.Int("version_count") || !bz.HasSettings(plan.Map("settings")) {
+		return false
+	}
+	if !bz.ValidID(plan.String("version_id")) || !slices.Contains(ids, plan["version_id"]) {
+		return false
+	}
+	for _, value := range ids {
+		id, ok := value.(string)
+		if !ok || !bz.ValidID(id) {
+			return false
+		}
+	}
+	if plan["action"] == "edit" {
+		return bz.HasSettings(plan.Map("after")) && SettingKeys[plan.String("field")] != ""
+	}
+	return true
 }
 
 type BotRecord struct {
@@ -70,50 +121,63 @@ type BotRecord struct {
 	State bz.Object
 }
 
-func PendingBots(dir, uid string) ([]BotRecord, error) {
-	paths, e := opstate.JournalPaths(dir)
-	if e != nil {
-		return nil, e
+func PendingBots(dir, accountID string) ([]BotRecord, error) {
+	paths, err := opstate.JournalPaths(dir)
+	if err != nil {
+		return nil, err
 	}
-	var out []BotRecord
+	var records []BotRecord
 	for _, path := range paths {
-		state, e := LoadBot(path, uid)
-		if e != nil {
-			return nil, e
+		record, err := LoadBot(path, accountID)
+		if err != nil {
+			return nil, err
 		}
-		if state != nil {
-			out = append(out, BotRecord{path, state})
+		if record != nil {
+			records = append(records, BotRecord{Path: path, State: record})
 		}
 	}
-	return out, nil
+	return records, nil
 }
 
-func EnsureAvailable(dir, uid, id, gid, name, original string) error {
-	records, e := PendingBots(dir, uid)
-	if e != nil {
-		return e
+// EnsureAvailable excludes the record being reconciled. A pending creation
+// can reserve a name before the Bot ID appears in a response or listing.
+func EnsureAvailable(dir, accountID, botID, gameID, name, originalPath string) error {
+	records, err := PendingBots(dir, accountID)
+	if err != nil {
+		return err
 	}
 	fold := cases.Fold()
+	targetName := fold.String(strings.TrimSpace(name))
 	for _, record := range records {
-		if record.Path == original {
+		if record.Path == originalPath {
 			continue
 		}
-		s := record.State
-		p := s.Map("plan")
-		if id != "" && (p["bot_id"] == id || s["response_id"] == id || s["observed_id"] == id) || gid != "" && p["game_id"] == gid && name != "" && fold.String(strings.TrimSpace(p.String("name"))) == fold.String(strings.TrimSpace(name)) {
-			return bz.Uncertain("This Bot has a pending operation. Check botzone bot pending and use the original command with --reconcile.", bz.Object{"error_code": "PENDING_OPERATION", "phase": "preflight", "next_command": []string{"botzone", "bot", "pending"}})
+		plan := record.State.Map("plan")
+		sameID := botID != "" && (plan["bot_id"] == botID ||
+			record.State["response_id"] == botID || record.State["observed_id"] == botID)
+		sameName := gameID != "" && plan["game_id"] == gameID && name != "" &&
+			fold.String(strings.TrimSpace(plan.String("name"))) == targetName
+		if sameID || sameName {
+			return bz.Uncertain(
+				"This Bot has a pending operation. Check botzone bot pending and use the original command with --reconcile.",
+				bz.Object{
+					"error_code":   "PENDING_OPERATION",
+					"phase":        "preflight",
+					"next_command": []string{"botzone", "bot", "pending"},
+				},
+			)
 		}
 	}
 	return nil
 }
 
-func CheckTarget(c *bz.Client, dir string, p bz.Object, original, id string) error {
-	if id == "" {
-		id = p.String("bot_id")
+func CheckTarget(client *bz.Client, dir string, plan bz.Object, originalPath, botID string) error {
+	if botID == "" {
+		botID = plan.String("bot_id")
 	}
-	uid := p.String("account_id")
-	if e := EnsureAvailable(dir, uid, id, p.String("game_id"), p.String("name"), original); e != nil {
-		return e
+	accountID := plan.String("account_id")
+	if err := EnsureAvailable(dir, accountID, botID, plan.String("game_id"), plan.String("name"), originalPath); err != nil {
+		return err
 	}
-	return CheckLadder(c, uid, id)
+	return CheckLadder(client, accountID, botID)
 }

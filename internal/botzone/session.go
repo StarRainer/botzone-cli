@@ -9,9 +9,15 @@ import (
 	"strings"
 )
 
+// A redirected profile can hide pending writes made in the original profile.
 func (c *Client) Persistent() error {
 	if Redirected() {
-		return Issue("WINDOWS_PROFILE_REDIRECTED", "environment", "Windows redirected the application data directory. Use the original persistent profile. Verify prior operations before signing in or retrying.", Object{"profile_redirected": true, "persistent_profile_required": true})
+		return Issue(
+			"WINDOWS_PROFILE_REDIRECTED", "environment",
+			"Windows redirected the application data directory. Use the original persistent profile. "+
+				"Verify prior operations before signing in or retrying.",
+			Object{"profile_redirected": true, "persistent_profile_required": true},
+		)
 	}
 	if !filepath.IsAbs(c.Home) {
 		return Invalid("Cannot locate the persistent profile.")
@@ -23,13 +29,13 @@ func (c *Client) SessionFile() string { return filepath.Join(c.Home, sessionName
 
 func privateDir(path string, create bool) error {
 	if create {
-		if e := os.MkdirAll(path, 0700); e != nil {
-			return e
+		if err := os.MkdirAll(path, 0700); err != nil {
+			return err
 		}
 	}
-	info, e := os.Lstat(path)
-	if e != nil {
-		return e
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !ownerOnly(info, true) {
 		return Invalid("The credentials directory must belong to you and must not be writable by other users.")
@@ -37,21 +43,22 @@ func privateDir(path string, create bool) error {
 	return nil
 }
 
-func (c *Client) AccountDirectory(scope, id string) (string, error) {
-	if e := c.Persistent(); e != nil {
-		return "", e
+func (c *Client) AccountDirectory(scope, accountID string) (string, error) {
+	if err := c.Persistent(); err != nil {
+		return "", err
 	}
-	if !ValidID(id) || filepath.Base(scope) != scope {
+	if !ValidID(accountID) || filepath.Base(scope) != scope {
 		return "", Invalid("Invalid account directory.")
 	}
-	p := c.Home
-	for _, s := range []string{"", scope, id} {
-		p = filepath.Join(p, s)
-		if e := privateDir(p, true); e != nil {
-			return "", e
+	directory := c.Home
+	// Validate each directory component before creating the next one.
+	for _, component := range []string{"", scope, accountID} {
+		directory = filepath.Join(directory, component)
+		if err := privateDir(directory, true); err != nil {
+			return "", err
 		}
 	}
-	return p, nil
+	return directory, nil
 }
 
 func SaveProtected(path string, raw []byte) error {
@@ -62,74 +69,78 @@ func SaveProtected(path string, raw []byte) error {
 	return WriteAtomic(path, data, true)
 }
 
+// WriteAtomic stages the data in the destination directory. A hard link
+// publishes a new file only if the name is still free at the instant of linking.
 func WriteAtomic(path string, data []byte, replace bool) error {
 	folder := filepath.Dir(path)
 	if replace {
-		if e := privateDir(folder, true); e != nil {
-			return e
+		if err := privateDir(folder, true); err != nil {
+			return err
 		}
 	}
-	f, err := os.CreateTemp(folder, ".botzone-*")
+	file, err := os.CreateTemp(folder, ".botzone-*")
 	if err != nil {
 		return err
 	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	if _, err = f.Write(data); err == nil {
-		err = f.Sync()
+	tempPath := file.Name()
+	defer os.Remove(tempPath)
+	if _, err = file.Write(data); err == nil {
+		err = file.Sync()
 	}
-	if e := f.Close(); err == nil {
-		err = e
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
 	}
 	if err != nil {
 		return err
 	}
 	if !replace {
-		return os.Link(tmp, path)
+		return os.Link(tempPath, path)
 	}
-	return os.Rename(tmp, path)
+	return os.Rename(tempPath, path)
 }
 
 func ReadSecret(path string) ([]byte, error) {
-	if e := privateDir(filepath.Dir(path), false); e != nil {
-		return nil, e
+	if err := privateDir(filepath.Dir(path), false); err != nil {
+		return nil, err
 	}
-	info, e := os.Lstat(path)
-	if e != nil {
-		return nil, e
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
 	}
 	if !info.Mode().IsRegular() || !ownerOnly(info, false) {
 		return nil, Invalid("Use a regular file that only you can access.")
 	}
-	f, e := openPrivate(path)
-	if e != nil {
-		return nil, e
+	file, err := openPrivate(path)
+	if err != nil {
+		return nil, err
 	}
-	defer f.Close()
-	current, e := f.Stat()
-	if e != nil {
-		return nil, e
+	defer file.Close()
+	// Recheck the opened handle in case the path changed after Lstat.
+	current, err := file.Stat()
+	if err != nil {
+		return nil, err
 	}
 	if !os.SameFile(info, current) || !current.Mode().IsRegular() || !ownerOnly(current, false) {
 		return nil, Invalid("Invalid local credentials file.")
 	}
-	data, e := io.ReadAll(io.LimitReader(f, 65537))
-	if e != nil {
-		return nil, e
+	const maxSecretSize = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(file, maxSecretSize+1))
+	if err != nil {
+		return nil, err
 	}
-	if len(data) > 65536 {
+	if len(data) > maxSecretSize {
 		return nil, Invalid("The local credentials file is too large.")
 	}
 	return Protect(data, true)
 }
 
 func RemoveFile(path string) error {
-	info, e := os.Lstat(path)
-	if errors.Is(e, os.ErrNotExist) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	if e != nil {
-		return e
+	if err != nil {
+		return err
 	}
 	if !info.Mode().IsRegular() {
 		return Invalid("Expected a regular file.")
@@ -138,18 +149,22 @@ func RemoveFile(path string) error {
 }
 
 func CheckCookie(value string) (string, error) {
-	if len(value) > 16384 || !strings.Contains(value, "=") || strings.IndexFunc(value, func(r rune) bool { return r < 32 || r > 126 }) >= 0 {
+	const maxCookieSize = 16 << 10
+	nonPrintable := func(r rune) bool { return r < 32 || r > 126 }
+	if len(value) > maxCookieSize || !strings.Contains(value, "=") || strings.IndexFunc(value, nonPrintable) >= 0 {
 		return "", AuthRequired("authenticate")
 	}
 	return value, nil
 }
 
+// An explicit cookie takes precedence, even when invalid. Falling back to a
+// saved session could silently switch accounts.
 func (c *Client) Credentials() (string, error) {
 	if c.Cookie != "" {
 		return CheckCookie(c.Cookie)
 	}
-	if s, ok := os.LookupEnv("BOTZONE_COOKIE"); ok {
-		return CheckCookie(strings.TrimSpace(s))
+	if value, ok := os.LookupEnv("BOTZONE_COOKIE"); ok {
+		return CheckCookie(strings.TrimSpace(value))
 	}
 	if err := c.Persistent(); err != nil {
 		return "", err
@@ -158,11 +173,11 @@ func (c *Client) Credentials() (string, error) {
 	if err != nil {
 		return "", AuthRequired("authenticate")
 	}
-	s, err := CheckCookie(string(data))
+	value, err := CheckCookie(string(data))
 	if err == nil {
-		c.Cookie = s
+		c.Cookie = value
 	}
-	return s, err
+	return value, err
 }
 
 var loginForm = regexp.MustCompile("id=[\"']frmLogin[\"']")
@@ -171,29 +186,30 @@ var gameList = regexp.MustCompile("id=[\"']games[\"']|botlistitem")
 
 var userLink = regexp.MustCompile("href=[\"']/user/([a-f0-9]{24})[\"']")
 
+// Account accepts a Bot listing only when all user links identify one owner.
 func Account(html string) (string, error) {
 	if !gameList.MatchString(html) {
 		return "", AuthRequired("authenticate")
 	}
 	ids := map[string]bool{}
-	for _, m := range userLink.FindAllStringSubmatch(html, -1) {
-		ids[m[1]] = true
+	for _, match := range userLink.FindAllStringSubmatch(html, -1) {
+		ids[match[1]] = true
 	}
-	id, e := OneID(ids)
-	if e != nil {
+	id, err := OneID(ids)
+	if err != nil {
 		return "", Invalid("Could not determine the account ID. Check your Bot list.")
 	}
 	return id, nil
 }
 
 func (c *Client) Listing(expected string) (string, string, error) {
-	html, e := c.Private("/mybots")
-	if e != nil {
-		return "", "", e
+	html, err := c.Private("/mybots")
+	if err != nil {
+		return "", "", err
 	}
-	id, e := Account(html)
-	if e != nil {
-		return "", "", e
+	id, err := Account(html)
+	if err != nil {
+		return "", "", err
 	}
 	if expected != "" && expected != id {
 		return "", "", Invalid("The signed-in account does not match the target.")

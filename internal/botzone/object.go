@@ -7,20 +7,21 @@ import (
 )
 
 func Subset(o Object, keys ...string) Object {
-	r := Object{}
-	for _, k := range keys {
-		if v, ok := o[k]; ok {
-			r[k] = v
+	subset := Object{}
+	for _, key := range keys {
+		if value, ok := o[key]; ok {
+			subset[key] = value
 		}
 	}
-	return r
+	return subset
 }
 
+// Differences compares only fields named by the expected result.
 func Differences(expected, actual Object) Object {
 	out := Object{}
-	for k, v := range expected {
-		if !Same(v, actual[k]) {
-			out[k] = Object{"expected": v, "actual": actual[k]}
+	for key, value := range expected {
+		if !Same(value, actual[key]) {
+			out[key] = Object{"expected": value, "actual": actual[key]}
 		}
 	}
 	return out
@@ -65,8 +66,8 @@ func Number(v any) (int, bool) {
 	case float64:
 		return int(n), float64(int(n)) == n
 	case json.Number:
-		i, e := strconv.Atoi(string(n))
-		return i, e == nil
+		value, err := strconv.Atoi(string(n))
+		return value, err == nil
 	}
 	return 0, false
 }

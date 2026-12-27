@@ -12,56 +12,65 @@ import (
 	"unicode"
 )
 
-var Switches = map[string]string{"simpleio": "simple_io", "enable_keep_running": "persistent", "opensource": "open_source"}
+// Switches maps checkbox names in Botzone forms to the CLI's setting names.
+var Switches = map[string]string{
+	"simpleio":            "simple_io",
+	"enable_keep_running": "persistent",
+	"opensource":          "open_source",
+}
 
-func HasSettings(o Object) bool {
+func HasSettings(settings Object) bool {
 	for _, key := range Switches {
-		if _, ok := o[key].(bool); !ok {
+		if _, ok := settings[key].(bool); !ok {
 			return false
 		}
 	}
 	return true
 }
 
-func SwitchFields(o Object) (url.Values, error) {
-	if !HasSettings(o) {
+func SwitchFields(settings Object) (url.Values, error) {
+	if !HasSettings(settings) {
 		return nil, Invalid("Bot settings have not been verified.")
 	}
 	values := url.Values{}
 	for field, key := range Switches {
-		if o[key] == true {
+		if settings[key] == true {
 			values.Set(field, "true")
 		}
 	}
 	return values, nil
 }
 
-func FormTokens(src string, f func(string, Attrs, string)) error {
-	var groups []bool
-	return Tokens(src, func(tag string, a Attrs, s string) {
-		if tag == "fieldset" || tag == "optgroup" {
-			groups = append(groups, a.Has("disabled"))
-		}
-		if tag == "/fieldset" || tag == "/optgroup" {
-			if len(groups) > 0 {
-				groups = groups[:len(groups)-1]
+// FormTokens propagates the disabled state of nested fieldsets and option groups.
+func FormTokens(src string, visit func(tag string, attrs Attrs, text string)) error {
+	var disabledGroups []bool
+	return Tokens(src, func(tag string, attrs Attrs, text string) {
+		switch tag {
+		case "fieldset", "optgroup":
+			disabledGroups = append(disabledGroups, attrs.Has("disabled"))
+		case "/fieldset", "/optgroup":
+			if len(disabledGroups) > 0 {
+				disabledGroups = disabledGroups[:len(disabledGroups)-1]
 			}
 		}
-		if a != nil {
-			for _, disabled := range groups {
+		if attrs != nil {
+			for _, disabled := range disabledGroups {
 				if disabled {
-					a["disabled"] = ""
-					a["inherited_disabled"] = ""
+					attrs["disabled"] = ""
+					attrs["inherited_disabled"] = ""
 					break
 				}
 			}
 		}
-		f(tag, a, s)
+		visit(tag, attrs, text)
 	})
 }
 
-func VerifySwitch(name string, a Attrs) error {
-	if !strings.EqualFold(a["type"], "checkbox") || a.Has("inherited_disabled") || a.Has("disabled") && name != "simpleio" {
+func VerifySwitch(name string, attrs Attrs) error {
+	// Botzone can disable simpleio directly on the checkbox.
+	// A disabled parent always rules out the entire group.
+	disabled := attrs.Has("inherited_disabled") || (attrs.Has("disabled") && name != "simpleio")
+	if !strings.EqualFold(attrs["type"], "checkbox") || disabled {
 		return Invalid("A checkbox is missing, invalid or disabled. Check the form.")
 	}
 	return nil
@@ -69,75 +78,99 @@ func VerifySwitch(name string, a Attrs) error {
 
 var preWrapper = regexp.MustCompile(`(?si)^(?:<html>\s*<body>\s*)?<pre[^>]*>(.*?)</pre>(?:\s*</body>\s*</html>)?$`)
 
+// FormResult accepts both JSON and the HTML-wrapped response used for uploads.
+// Only an explicit success flag can establish whether Botzone accepted a write.
 func FormResult(data []byte) (Object, error) {
 	raw := strings.TrimSpace(strings.TrimPrefix(string(data), "\ufeff"))
 	if strings.HasPrefix(raw, "<") {
 		raw = html.UnescapeString(Capture(preWrapper, raw))
 	}
-	obj, e := ParseObject([]byte(raw))
+	obj, err := ParseObject([]byte(raw))
 	success, ok := obj["success"].(bool)
-	if e != nil || !ok {
+	if err != nil || !ok {
 		return nil, Uncertain("Could not verify the response. Check the saved result before retrying.")
 	}
 	if !success {
-		return nil, Issue("REJECTED", "submit", "Botzone rejected the operation. Check permissions, target and content.", Object{"status": "rejected"})
+		return nil, Issue(
+			"REJECTED", "submit",
+			"Botzone rejected the operation. Check permissions, target and content.",
+			Object{"status": "rejected"},
+		)
 	}
 	return obj, nil
 }
 
 func (c *Client) Submit(path string, values url.Values) (Object, error) {
-	data, e := c.Post(path, values)
-	if e != nil {
-		return nil, e
+	data, err := c.Post(path, values)
+	if err != nil {
+		return nil, err
 	}
 	return FormResult(data)
 }
 
 var simpleFilename = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
-func FileForm(fields url.Values, field, name string, content []byte, kind string) ([]byte, string, error) {
-	if kind == "" {
-		kind = "application/octet-stream"
+func validUploadName(field, name string) bool {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "\"/\\") {
+		return false
 	}
-	if kind != "application/octet-stream" && kind != "image/png" && kind != "image/jpeg" {
+	// Only the file storage field accepts printable names outside the ASCII subset.
+	if field != "file" {
+		return simpleFilename.MatchString(name)
+	}
+	return strings.IndexFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
+}
+
+func FileForm(fields url.Values, field, name string, content []byte, contentType string) ([]byte, string, error) {
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	if contentType != "application/octet-stream" && contentType != "image/png" && contentType != "image/jpeg" {
 		return nil, "", Invalid("Invalid file type.")
 	}
-	if name == "" || name == "." || name == ".." || field != "file" && !simpleFilename.MatchString(name) || strings.ContainsAny(name, "\"/\\") || strings.IndexFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+	if !validUploadName(field, name) {
 		return nil, "", Invalid("Invalid filename.")
 	}
 	var data bytes.Buffer
-	m := multipart.NewWriter(&data)
-	for k, values := range fields {
+	writer := multipart.NewWriter(&data)
+	for key, values := range fields {
 		for _, value := range values {
-			if e := m.WriteField(k, value); e != nil {
-				return nil, "", e
+			if err := writer.WriteField(key, value); err != nil {
+				return nil, "", err
 			}
 		}
 	}
-	h := textproto.MIMEHeader{}
-	h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, field, name))
-	h.Set("Content-Type", kind)
-	w, e := m.CreatePart(h)
-	if e != nil {
-		return nil, "", e
+	header := textproto.MIMEHeader{}
+	header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, field, name))
+	header.Set("Content-Type", contentType)
+	part, err := writer.CreatePart(header)
+	if err != nil {
+		return nil, "", err
 	}
-	if _, e = w.Write(content); e != nil {
-		return nil, "", e
+	if _, err = part.Write(content); err != nil {
+		return nil, "", err
 	}
-	if e = m.Close(); e != nil {
-		return nil, "", e
+	if err = writer.Close(); err != nil {
+		return nil, "", err
 	}
-	return data.Bytes(), m.FormDataContentType(), nil
+	return data.Bytes(), writer.FormDataContentType(), nil
 }
 
-func (c *Client) SubmitFile(path string, fields url.Values, field, name string, data []byte, kind string) (Object, error) {
-	body, contentType, e := FileForm(fields, field, name, data, kind)
-	if e != nil {
-		return nil, e
+func (c *Client) SubmitFile(
+	path string, fields url.Values, field, name string, data []byte, contentType string,
+) (Object, error) {
+	body, formType, err := FileForm(fields, field, name, data, contentType)
+	if err != nil {
+		return nil, err
 	}
-	resp, e := c.Exchange(Request{Path: path, Private: true, Data: body, ContentType: contentType})
-	if e != nil {
-		return nil, e
+	resp, err := c.Exchange(Request{
+		Path:        path,
+		Private:     true,
+		Data:        body,
+		ContentType: formType,
+	})
+	if err != nil {
+		return nil, err
 	}
 	return FormResult(resp.Body)
 }

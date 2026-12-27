@@ -14,6 +14,7 @@ import (
 // significant to callers, including when a command only partially succeeds.
 type Object map[string]any
 
+// With updates the receiver in place. Clone first to keep the original fields.
 func (o Object) With(extra Object) Object {
 	for k, v := range extra {
 		o[k] = v
@@ -21,7 +22,10 @@ func (o Object) With(extra Object) Object {
 	return o
 }
 
-func (o Object) String(key string) string { s, _ := o[key].(string); return s }
+func (o Object) String(key string) string {
+	value, _ := o[key].(string)
+	return value
+}
 
 func (o Object) Map(key string) Object { return AsObject(o[key]) }
 
@@ -43,8 +47,12 @@ func (o Object) Int(key string) int {
 	return n
 }
 
-func (o Object) List(key string) []any { a, _ := o[key].([]any); return a }
+func (o Object) List(key string) []any {
+	items, _ := o[key].([]any)
+	return items
+}
 
+// Clone makes a shallow copy. Nested objects and lists remain shared.
 func (o Object) Clone() Object { return Object{}.With(o) }
 
 func (o Object) Without(keys ...string) Object {
@@ -56,9 +64,12 @@ func (o Object) Without(keys ...string) Object {
 }
 
 func (o Object) Equal(other Object) bool {
-	a, e := json.Marshal(o)
-	b, f := json.Marshal(other)
-	return e == nil && f == nil && string(a) == string(b)
+	left, err := json.Marshal(o)
+	if err != nil {
+		return false
+	}
+	right, err := json.Marshal(other)
+	return err == nil && string(left) == string(right)
 }
 
 var idPattern = regexp.MustCompile("^[a-f0-9]{24}$")
@@ -90,7 +101,11 @@ func InvalidResponse() *Problem {
 }
 
 func AuthRequired(phase string) *Problem {
-	return Issue("AUTH_REQUIRED", phase, "AUTH_REQUIRED: Run botzone auth login in a trusted terminal or configure a local session.", Object{"next_command": []string{"botzone", "auth", "login"}})
+	return Issue(
+		"AUTH_REQUIRED", phase,
+		"AUTH_REQUIRED: Run botzone auth login in a trusted terminal or configure a local session.",
+		Object{"next_command": []string{"botzone", "auth", "login"}},
+	)
 }
 
 func Uncertain(message string, extra ...Object) *Problem {
@@ -109,19 +124,14 @@ func ErrorCode(err error) string {
 	return ""
 }
 
+// ErrorInfo limits saved write failures to fields useful for recovery.
 func ErrorInfo(err error) Object {
 	var p *Problem
 	// A plain validation failure after submission cannot establish delivery.
 	if !errors.As(err, &p) || p.Details["error_code"] == "VALIDATION_FAILED" {
 		return Object{"error_code": "WRITE_UNKNOWN"}
 	}
-	o := Object{}
-	for _, k := range []string{"error_code", "cause_code", "http_status", "retry_after", "attempts"} {
-		if v, ok := p.Details[k]; ok {
-			o[k] = v
-		}
-	}
-	return o
+	return Subset(p.Details, "error_code", "cause_code", "http_status", "retry_after", "attempts")
 }
 
 func Report(err error) Object {

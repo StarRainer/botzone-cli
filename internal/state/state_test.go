@@ -11,7 +11,8 @@ import (
 )
 
 func TestPythonKeys(t *testing.T) {
-	if got := fingerprint(JournalFormat, "profile", bz.Object{"test": "张工 <tag>", "v": false}); got != "f3f0d01cf6191502d8d696f8fc7295518eeac6cd037b164d473ed4705cf2139f" {
+	got := fingerprint(JournalFormat, "profile", bz.Object{"test": "张工 <tag>", "v": false})
+	if got != "f3f0d01cf6191502d8d696f8fc7295518eeac6cd037b164d473ed4705cf2139f" {
 		t.Fatal(got)
 	}
 	if got := CreationKey(" 中文", "Test "); got != "c-8d882bcb15422e145c8fc37cb95f6a9b" {
@@ -23,37 +24,37 @@ func TestPythonKeys(t *testing.T) {
 }
 
 func TestStateProtection(t *testing.T) {
-	c := testsite.Offline(t, nil)
-	dir, e := c.AccountDirectory("bot", testsite.Account)
-	if e != nil {
-		t.Fatal(e)
+	client := testsite.Offline(t, nil)
+	dir, err := client.AccountDirectory("bot", testsite.Account)
+	if err != nil {
+		t.Fatal(err)
 	}
-	lock, e := Exclusive(dir)
-	if e != nil {
-		t.Fatal(e)
+	lock, err := Exclusive(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if peer, e := Exclusive(dir); e == nil {
+	if peer, err := Exclusive(dir); err == nil {
 		peer.Close()
 		t.Fatal("concurrent lock")
 	}
 	lock.Close()
-	p := filepath.Join(dir, testsite.Bot+".json")
-	if _, e = SavePending(p, bz.Object{"account_id": testsite.Account}, nil); e != nil {
-		t.Fatal(e)
+	path := filepath.Join(dir, testsite.Bot+".json")
+	if _, err = SavePending(path, bz.Object{"account_id": testsite.Account}, nil); err != nil {
+		t.Fatal(err)
 	}
-	if st, e := LoadState(p, testsite.Account, true); e != nil || !bz.Truth(st["pending"]) {
-		t.Fatal(st, e)
+	if record, err := LoadState(path, testsite.Account, true); err != nil || !bz.Truth(record["pending"]) {
+		t.Fatal(record, err)
 	}
-	if _, e := LoadState(p, testsite.Other, true); bz.ErrorCode(e) != "INVALID_PENDING" {
-		t.Fatal(e)
+	if _, err := LoadState(path, testsite.Other, true); bz.ErrorCode(err) != "INVALID_PENDING" {
+		t.Fatal(err)
 	}
-	if e := os.WriteFile(p, []byte("unknown"), 0600); e != nil {
-		t.Fatal(e)
+	if err := os.WriteFile(path, []byte("unknown"), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if _, e := LoadState(p, testsite.Account, true); bz.ErrorCode(e) != "INVALID_PENDING" {
-		t.Fatal(e)
+	if _, err := LoadState(path, testsite.Account, true); bz.ErrorCode(err) != "INVALID_PENDING" {
+		t.Fatal(err)
 	}
-	if original, _ := os.ReadFile(p); string(original) != "unknown" {
+	if original, _ := os.ReadFile(path); string(original) != "unknown" {
 		t.Fatal("lost pending record")
 	}
 }
@@ -64,50 +65,51 @@ func TestPreview(t *testing.T) {
 	open := func(task string) *Preview {
 		t.Helper()
 		t.Setenv("BOTZONE_TASK_ID", task)
-		slot, e := NewPreview(path, testsite.Account, "edit", testsite.Bot)
-		if e != nil {
-			t.Fatal(e)
+		slot, err := NewPreview(path, testsite.Account, "edit", testsite.Bot)
+		if err != nil {
+			t.Fatal(err)
 		}
 		return slot
 	}
 	save := func(task string) {
 		s := open(task)
-		if e := s.Begin(false); e != nil {
-			t.Fatal(e)
+		if err := s.Begin(false); err != nil {
+			t.Fatal(err)
 		}
-		if e := s.Save(plan, nil); e != nil {
-			t.Fatal(e)
+		if err := s.Save(plan, nil); err != nil {
+			t.Fatal(err)
 		}
 	}
 	save("one")
-	if _, e := open("two").Take("code"); bz.ErrorCode(e) != "PREVIEW_REQUIRED" {
-		t.Fatal(e)
+	if _, err := open("two").Take("code"); bz.ErrorCode(err) != "PREVIEW_REQUIRED" {
+		t.Fatal(err)
 	}
 	save("two")
-	if _, e := open("one").Take("wrong"); bz.ErrorCode(e) != "CONFIRMATION_REQUIRED" {
-		t.Fatal(e)
+	if _, err := open("one").Take("wrong"); bz.ErrorCode(err) != "CONFIRMATION_REQUIRED" {
+		t.Fatal(err)
 	}
-	if v, e := open("one").Take("code"); e != nil || !v.Equal(plan) {
-		t.Fatal(v, e)
+	if v, err := open("one").Take("code"); err != nil || !v.Equal(plan) {
+		t.Fatal(v, err)
 	}
-	if _, e := open("one").Take("code"); e == nil {
+	if _, err := open("one").Take("code"); err == nil {
 		t.Fatal("reused approval")
 	}
 	s := open("two")
-	if e := s.Begin(false); e != nil {
-		t.Fatal(e)
+	if err := s.Begin(false); err != nil {
+		t.Fatal(err)
 	}
-	if e := s.Save(bz.Object{"target": 2}, nil); bz.ErrorCode(e) != "PREVIEW_CONFLICT" {
-		t.Fatal(e)
+	if err := s.Save(bz.Object{"target": 2}, nil); bz.ErrorCode(err) != "PREVIEW_CONFLICT" {
+		t.Fatal(err)
 	}
 	save("one")
 	slot := open("one")
 	slot.rows[0]["expires"] = UnixTime() - 1
-	if _, e := slot.Take("code"); bz.ErrorCode(e) != "PREVIEW_REQUIRED" {
-		t.Fatal(e)
+	if _, err := slot.Take("code"); bz.ErrorCode(err) != "PREVIEW_REQUIRED" {
+		t.Fatal(err)
 	}
-	if e := open("one").Check(bz.Object{"target": 2}, WriteOptions{Apply: testsite.Account, Confirmation: "code"}, nil); bz.ErrorCode(e) != "PREVIEW_MISMATCH" {
-		t.Fatal(e)
+	options := WriteOptions{Apply: testsite.Account, Confirmation: "code"}
+	if err := open("one").Check(bz.Object{"target": 2}, options, nil); bz.ErrorCode(err) != "PREVIEW_MISMATCH" {
+		t.Fatal(err)
 	}
 }
 
@@ -119,21 +121,25 @@ func TestUnconfirmedValidation(t *testing.T) {
 }
 
 func TestFormResponses(t *testing.T) {
-	for _, s := range []string{`{"success":true}`, `<html><body><pre>{&quot;success&quot;:true}</pre></body></html>`} {
-		if _, e := bz.FormResult([]byte(s)); e != nil {
-			t.Fatal(e)
+	for _, s := range []string{
+		`{"success":true}`,
+		`<html><body><pre>{&quot;success&quot;:true}</pre></body></html>`,
+	} {
+		if _, err := bz.FormResult([]byte(s)); err != nil {
+			t.Fatal(err)
 		}
 	}
 	for _, s := range []string{`{"success":1}`, `<pre>{"success":true}</pre>extra`, "not-json"} {
-		if _, e := bz.FormResult([]byte(s)); bz.ErrorCode(e) != "WRITE_UNKNOWN" {
-			t.Fatal(e)
+		if _, err := bz.FormResult([]byte(s)); bz.ErrorCode(err) != "WRITE_UNKNOWN" {
+			t.Fatal(err)
 		}
 	}
-	if _, e := bz.FormResult([]byte(`{"success":false,"message":"secret"}`)); bz.ErrorCode(e) != "REJECTED" || strings.Contains(e.Error(), "secret") {
-		t.Fatal(e)
+	_, err := bz.FormResult([]byte(`{"success":false,"message":"secret"}`))
+	if bz.ErrorCode(err) != "REJECTED" || strings.Contains(err.Error(), "secret") {
+		t.Fatal(err)
 	}
 	for _, s := range []string{"", ".", "..", "/a", "a\nb", "a\\b", "a\"b"} {
-		if _, _, e := bz.FileForm(nil, "file", s, nil, ""); e == nil {
+		if _, _, err := bz.FileForm(nil, "file", s, nil, ""); err == nil {
 			t.Fatal(s)
 		}
 	}

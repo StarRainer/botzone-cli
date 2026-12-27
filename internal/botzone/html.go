@@ -13,42 +13,46 @@ import (
 
 type Attrs map[string]string
 
-func (a Attrs) Has(k string) bool { _, ok := a[k]; return ok }
+func (a Attrs) Has(key string) bool {
+	_, ok := a[key]
+	return ok
+}
 
 func (a Attrs) Class(s string) bool { return slices.Contains(strings.Fields(a["class"]), s) }
 
-// tokens keeps fragments and incomplete tags observable, including tables
+// Tokens keeps fragments and incomplete tags observable, including tables
 // without an enclosing document. No scripts or event attributes are executed.
-func Tokens(src string, visit func(tag string, a Attrs, text string)) error {
-	t := html.NewTokenizer(strings.NewReader(src))
+func Tokens(src string, visit func(tag string, attrs Attrs, text string)) error {
+	tokenizer := html.NewTokenizer(strings.NewReader(src))
 	for {
-		k := t.Next()
-		switch k {
+		kind := tokenizer.Next()
+		switch kind {
 		case html.ErrorToken:
-			if t.Err() == io.EOF {
+			if tokenizer.Err() == io.EOF {
 				return nil
 			}
 			return InvalidResponse()
 		case html.TextToken:
-			visit("", nil, string(t.Text()))
+			visit("", nil, string(tokenizer.Text()))
 		case html.StartTagToken, html.SelfClosingTagToken, html.EndTagToken:
-			tok := t.Token()
-			if k == html.EndTagToken {
-				visit("/"+tok.Data, nil, "")
+			token := tokenizer.Token()
+			if kind == html.EndTagToken {
+				visit("/"+token.Data, nil, "")
 				continue
 			}
-			a := Attrs{}
-			for _, p := range tok.Attr {
-				a[p.Key] = p.Val
+			attrs := Attrs{}
+			for _, attribute := range token.Attr {
+				attrs[attribute.Key] = attribute.Val
 			}
-			visit(tok.Data, a, "")
-			if k == html.SelfClosingTagToken {
-				visit("/"+tok.Data, nil, "")
+			visit(token.Data, attrs, "")
+			if kind == html.SelfClosingTagToken {
+				visit("/"+token.Data, nil, "")
 			}
 		}
 	}
 }
 
+// Key folds case and Unicode compatibility variants and removes whitespace.
 func Key(s string) string {
 	return strings.Join(strings.Fields(cases.Fold().String(norm.NFKC.String(s))), "")
 }
@@ -69,6 +73,8 @@ func Capture(re *regexp.Regexp, s string) string {
 
 var copyID = regexp.MustCompile(`^Botzone\.copy\(\s*['"]([a-f0-9]{24})['"]`)
 
+// Row keeps cell text aligned with itemprop names and records IDs found
+// in the row's links and buttons.
 type Row struct {
 	BotID, CopyID, GameID, AuthorID, Extension string
 	Open                                       any
@@ -86,58 +92,58 @@ func (r Row) Prop(name string) string {
 
 func Tables(src string) []Row {
 	rows := []Row{}
-	var r *Row
-	var cell, ext bool
-	Tokens(src, func(tag string, a Attrs, s string) {
+	var row *Row
+	var inCell, inExtension bool
+	Tokens(src, func(tag string, attrs Attrs, text string) {
 		if tag == "tr" {
-			r = &Row{BotID: a["data-botid"]}
-			cell = false
-			ext = false
+			row = &Row{BotID: attrs["data-botid"]}
+			inCell = false
+			inExtension = false
 			return
 		}
-		if r == nil {
+		if row == nil {
 			return
 		}
 		switch tag {
 		case "td", "th":
-			r.Cells = append(r.Cells, "")
-			r.Props = append(r.Props, a["itemprop"])
-			cell = true
+			row.Cells = append(row.Cells, "")
+			row.Props = append(row.Props, attrs["itemprop"])
+			inCell = true
 		case "/td", "/th":
-			cell = false
+			inCell = false
 		case "a":
-			if id := IDAt(a["href"], "/account/"); id != "" {
-				r.AuthorID = id
+			if id := IDAt(attrs["href"], "/account/"); id != "" {
+				row.AuthorID = id
 			}
-			if id := IDAt(a["href"], "/game/ranklist/"); id != "" {
-				r.GameID = id
+			if id := IDAt(attrs["href"], "/game/ranklist/"); id != "" {
+				row.GameID = id
 			}
 		case "button":
-			if a["name"] == "btnViewSource" {
-				r.Open = !a.Class("disabled")
-			} else if a.Class("btnCopyID") {
-				r.CopyID = Capture(copyID, a["onclick"])
+			if attrs["name"] == "btnViewSource" {
+				row.Open = !attrs.Class("disabled")
+			} else if attrs.Class("btnCopyID") {
+				row.CopyID = Capture(copyID, attrs["onclick"])
 			}
 		case "span":
-			if a.Class("ext") {
-				ext = true
+			if attrs.Class("ext") {
+				inExtension = true
 			}
 		case "/span":
-			ext = false
+			inExtension = false
 		case "":
-			if cell {
-				if ext {
-					r.Extension = strings.TrimLeft(strings.TrimSpace(s), ".")
+			if inCell {
+				if inExtension {
+					row.Extension = strings.TrimLeft(strings.TrimSpace(text), ".")
 				}
-				r.Cells[len(r.Cells)-1] += s
+				row.Cells[len(row.Cells)-1] += text
 			}
 		case "/tr":
-			for i, s := range r.Cells {
-				r.Cells[i] = strings.TrimSpace(s)
+			for i, text := range row.Cells {
+				row.Cells[i] = strings.TrimSpace(text)
 			}
-			rows = append(rows, *r)
-			r = nil
-			cell = false
+			rows = append(rows, *row)
+			row = nil
+			inCell = false
 		}
 	})
 	return rows

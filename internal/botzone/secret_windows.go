@@ -28,6 +28,8 @@ func Redirected() bool {
 	return strings.Contains(strings.ToLower(os.Getenv("LOCALAPPDATA")), "#!sandbox.")
 }
 
+// Windows uses per-user DPAPI protection. Reject known reparse points
+// so a credentials path cannot silently redirect through a junction.
 func ownerOnly(info os.FileInfo, dir bool) bool {
 	attr, ok := info.Sys().(*syscall.Win32FileAttributeData)
 	return !ok || attr.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0
@@ -50,6 +52,7 @@ func Protect(data []byte, decrypt bool) ([]byte, error) {
 	if err != nil {
 		return nil, Invalid("Cannot access the saved session. Sign in again.")
 	}
+	// Copy the result before returning the DPAPI buffer to Windows.
 	defer windows.LocalFree(windows.Handle(uintptr(unsafe.Pointer(out.Data))))
 	return bytes.Clone(unsafe.Slice(out.Data, out.Size)), nil
 }

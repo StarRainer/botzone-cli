@@ -10,12 +10,12 @@ import (
 	"strings"
 )
 
-// Keep the original number tokens in game data. A float64 cannot distinguish
+// DecodeGameJSON keeps the original number tokens in game data. A float64 cannot distinguish
 // adjacent large integers, including turn IDs and random seeds.
 func DecodeGameJSON(raw string, dst any) bool {
-	d := json.NewDecoder(strings.NewReader(raw))
-	d.UseNumber()
-	return d.Decode(dst) == nil && d.Decode(new(any)) == io.EOF
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	return decoder.Decode(dst) == nil && decoder.Decode(new(any)) == io.EOF
 }
 
 func GameNumber(v any) (*big.Rat, bool) {
@@ -30,7 +30,7 @@ func GameNumber(v any) (*big.Rat, bool) {
 	return nil, false
 }
 
-// Compare numeric values exactly while allowing different JSON spellings
+// EqualGameJSON compares numeric values exactly while allowing different JSON spellings
 // of the same number (for example, 1 and 1.0).
 func EqualGameJSON(a, b any) bool {
 	switch x := a.(type) {

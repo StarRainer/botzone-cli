@@ -21,131 +21,195 @@ type PendingLadder struct {
 func AppendEvent(dir, event string, fields bz.Object) (bz.Object, error) {
 	row := fields.Clone().With(bz.Object{"event": event, "utc": bz.Timestamp()})
 	path := filepath.Join(dir, "events.jsonl")
-	if st, e := os.Lstat(path); e == nil && !st.Mode().IsRegular() {
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
 		return nil, bz.Invalid("Invalid challenge record path.")
 	}
-	f, e := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if e != nil {
-		return nil, e
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return nil, err
 	}
-	defer f.Close()
+	defer file.Close()
 	raw := opstate.LegacyJSON(row.Clone().With(bz.Object{"format": opstate.JournalFormat}))
 	if raw == "" {
 		return nil, bz.InvalidResponse()
 	}
-	if _, e = f.WriteString(raw + "\n"); e != nil {
-		return nil, e
+	if _, err = file.WriteString(raw + "\n"); err != nil {
+		return nil, err
 	}
-	return row, f.Sync()
+	return row, file.Sync()
 }
 
+// Records replays the challenge log and returns the last event per request.
+// A truncated line may hide a submission, so even the final line needs a newline.
 func Records(dir string) (map[string]bz.Object, error) {
 	path := filepath.Join(dir, "events.jsonl")
 	latest := map[string]bz.Object{}
-	receipts := map[string]string{}
-	st, e := os.Lstat(path)
-	if errors.Is(e, os.ErrNotExist) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
 		return latest, nil
 	}
-	if e != nil || !st.Mode().IsRegular() {
+	if err != nil || !info.Mode().IsRegular() {
 		return nil, bz.Invalid("Invalid challenge record path.")
 	}
-	f, e := os.Open(path)
-	if e != nil {
-		return nil, e
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
 	}
-	defer f.Close()
-	reader := bufio.NewReader(f)
+	defer file.Close()
+
+	matchOwners := map[string]string{}
+	reader := bufio.NewReader(file)
 	for {
-		line, e := reader.ReadBytes('\n')
-		if len(line) == 0 && e == io.EOF {
+		line, err := reader.ReadBytes('\n')
+		if len(line) == 0 && err == io.EOF {
 			break
 		}
-		if e != nil {
+		if err != nil {
 			return nil, opstate.InvalidPending()
 		}
-		entry, e := bz.ParseObject(line)
-		if e != nil {
+		entry, err := bz.ParseObject(line)
+		if err != nil || !validEvent(entry) {
 			return nil, opstate.InvalidPending()
 		}
-		key, ev := entry.String("request_id"), entry.String("event")
-		if key == "" || !slices.Contains([]string{"sending", "submitted", "verified", "rejected"}, ev) {
+
+		requestID := entry.String("request_id")
+		if previous := latest[requestID]; previous != nil && !validTransition(previous, entry) {
 			return nil, opstate.InvalidPending()
 		}
-		received := ev == "submitted" || ev == "verified"
-		_, hasID := entry["match_id"]
-		if v, exists := entry["submitted"]; exists && v != received || hasID != received {
-			return nil, opstate.InvalidPending()
-		}
-		for _, k := range []string{"ranked_confirmed", "finished"} {
-			v, ok := entry[k]
-			if !ok {
-				v = false
-			}
-			if v != (ev == "verified") {
+		// The match must be new to this challenge and belong to just one request.
+		if _, received := entry["match_id"]; received {
+			matchID := entry.String("match_id")
+			before := entry.List("before")
+			if !bz.ValidID(matchID) || before == nil || slices.Contains(before, any(matchID)) {
 				return nil, opstate.InvalidPending()
 			}
-		}
-		mid := entry.String("match_id")
-		if prev := latest[key]; prev != nil {
-			allowed := prev["event"] == "sending" && (ev == "submitted" || ev == "rejected") || prev["event"] == "submitted" && ev == "verified"
-			if !allowed || prev["match_id"] != nil && prev["match_id"] != mid {
+			if owner := matchOwners[matchID]; owner != "" && owner != requestID {
 				return nil, opstate.InvalidPending()
 			}
-			for _, k := range []string{"bot", "opponent", "strategy", "before"} {
-				if !bz.Same(entry[k], prev[k]) {
-					return nil, opstate.InvalidPending()
-				}
-			}
+			matchOwners[matchID] = requestID
 		}
-		if received {
-			if !bz.ValidID(mid) || entry.List("before") == nil || slices.Contains(entry.List("before"), any(mid)) || receipts[mid] != "" && receipts[mid] != key {
-				return nil, opstate.InvalidPending()
-			}
-			receipts[mid] = key
-		}
-		latest[key] = entry
+		latest[requestID] = entry
 	}
 	return latest, nil
 }
 
+func validEvent(entry bz.Object) bool {
+	event := entry.String("event")
+	events := []string{"sending", "submitted", "verified", "rejected"}
+	if entry.String("request_id") == "" || !slices.Contains(events, event) {
+		return false
+	}
+	received := event == "submitted" || event == "verified"
+	if _, hasMatch := entry["match_id"]; hasMatch != received {
+		return false
+	}
+	if submitted, present := entry["submitted"]; present && submitted != received {
+		return false
+	}
+	for _, key := range []string{"ranked_confirmed", "finished"} {
+		value, present := entry[key]
+		if !present {
+			value = false
+		}
+		if value != (event == "verified") {
+			return false
+		}
+	}
+	return true
+}
+
+func validTransition(previous, next bz.Object) bool {
+	switch previous["event"] {
+	case "sending":
+		if next["event"] != "submitted" && next["event"] != "rejected" {
+			return false
+		}
+	case "submitted":
+		if next["event"] != "verified" || previous["match_id"] != next.String("match_id") {
+			return false
+		}
+	default:
+		return false
+	}
+	for _, key := range []string{"bot", "opponent", "strategy", "before"} {
+		if !bz.Same(next[key], previous[key]) {
+			return false
+		}
+	}
+	return true
+}
+
 var RequestID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-func Unresolved(dir, uid string) (*PendingLadder, error) {
-	var pending *PendingLadder
-	latest, e := Records(dir)
-	if e != nil {
-		return nil, e
+// Unresolved checks the account's challenge log and join/leave record together.
+// More than one outstanding operation makes automatic recovery ambiguous.
+func Unresolved(dir, accountID string) (*PendingLadder, error) {
+	latest, err := Records(dir)
+	if err != nil {
+		return nil, err
 	}
+	var pending *PendingLadder
 	for _, entry := range latest {
 		if entry["event"] != "sending" && entry["event"] != "submitted" {
 			continue
 		}
+		if pending != nil || entry["format"] != opstate.JournalFormat || !RequestID.MatchString(entry.String("request_id")) {
+			return nil, opstate.InvalidPending()
+		}
 		bot := entry.Map("bot")
-		if pending != nil || entry["format"] != opstate.JournalFormat || !RequestID.MatchString(entry.String("request_id")) || !bz.HasSettings(bot) || bot["author_id"] != uid || !bz.ValidID(bot.String("bot_id")) || !bz.ValidID(bot.String("version_id")) {
+		if !bz.HasSettings(bot) || bot["author_id"] != accountID ||
+			!bz.ValidID(bot.String("bot_id")) || !bz.ValidID(bot.String("version_id")) {
 			return nil, opstate.InvalidPending()
 		}
-		pending = &PendingLadder{"challenge", bot.String("bot_id"), entry.Without("format")}
-	}
-	state, e := opstate.LoadState(filepath.Join(dir, "switch.json"), uid, true)
-	if e != nil {
-		return nil, e
-	}
-	if state != nil {
-		plan := state.Map("plan")
-		leaving := plan["action"] == "leave"
-		var version any
-		if leaving {
-			version = plan["version_id"]
+		pending = &PendingLadder{
+			Action: "challenge",
+			BotID:  bot.String("bot_id"),
+			Record: entry.Without("format"),
 		}
-		v, ok := bz.Number(plan["version"])
-		_, has := plan["ranked_version_id"]
-		if pending != nil || !leaving && plan["action"] != "join" || !bz.HasSettings(plan) || !bz.ValidID(plan.String("bot_id")) || !bz.ValidID(plan.String("version_id")) || !bz.ValidID(plan.String("game_id")) || !ok || v < 0 || plan["ranked"] != leaving || !has || plan["ranked_version_id"] != version {
-			return nil, opstate.InvalidPending()
-		}
-		pending = &PendingLadder{plan.String("action"), plan.String("bot_id"), plan}
 	}
-	return pending, nil
+
+	record, err := opstate.LoadState(filepath.Join(dir, "switch.json"), accountID, true)
+	if err != nil {
+		return nil, err
+	}
+	if record == nil {
+		return pending, nil
+	}
+	plan := record.Map("plan")
+	if pending != nil || !validSwitch(plan) {
+		return nil, opstate.InvalidPending()
+	}
+	return &PendingLadder{
+		Action: plan.String("action"),
+		BotID:  plan.String("bot_id"),
+		Record: plan,
+	}, nil
+}
+
+func validSwitch(plan bz.Object) bool {
+	if !bz.HasSettings(plan) || !bz.ValidID(plan.String("bot_id")) ||
+		!bz.ValidID(plan.String("version_id")) || !bz.ValidID(plan.String("game_id")) {
+		return false
+	}
+	version, ok := bz.Number(plan["version"])
+	if !ok || version < 0 {
+		return false
+	}
+
+	// A switch records the state before the write. Joining starts unranked,
+	// while leaving must identify the exact version already on the ladder.
+	rankedID, present := plan["ranked_version_id"]
+	if !present {
+		return false
+	}
+	switch plan["action"] {
+	case "join":
+		return plan["ranked"] == false && rankedID == nil
+	case "leave":
+		return plan["ranked"] == true && rankedID == plan["version_id"]
+	default:
+		return false
+	}
 }
 
 func (p *PendingLadder) Next() []string {
@@ -153,19 +217,22 @@ func (p *PendingLadder) Next() []string {
 }
 
 func (p *PendingLadder) Problem() error {
-	return bz.Uncertain("A ladder operation is pending. Verify the original result. Do not resubmit.", bz.Object{"phase": "preflight", "error_code": "PENDING_OPERATION", "next_command": p.Next()})
+	return bz.Uncertain(
+		"A ladder operation is pending. Verify the original result. Do not resubmit.",
+		bz.Object{"phase": "preflight", "error_code": "PENDING_OPERATION", "next_command": p.Next()},
+	)
 }
 
-func CheckLadder(c *bz.Client, uid, id string) error {
-	dir, e := c.AccountDirectory("ladder", uid)
-	if e != nil || id == "" {
-		return e
+func CheckLadder(client *bz.Client, accountID, botID string) error {
+	dir, err := client.AccountDirectory("ladder", accountID)
+	if err != nil || botID == "" {
+		return err
 	}
-	pending, e := Unresolved(dir, uid)
-	if e != nil {
-		return e
+	pending, err := Unresolved(dir, accountID)
+	if err != nil {
+		return err
 	}
-	if pending != nil && pending.BotID == id {
+	if pending != nil && pending.BotID == botID {
 		return pending.Problem()
 	}
 	return nil
