@@ -42,7 +42,8 @@ func storageSite(t *testing.T) (*storeSite, *bz.Client) {
 			if !site.folders[dir] {
 				return testsite.Response(404, ""), nil
 			}
-			page := fmt.Sprintf(`<html><input name="path" value="%s"><span id="lblFolderSize">0</span><span id="lblMaxSize">9999999</span>`, remoteSuffix(dir))
+			page := fmt.Sprintf(`<html><input name="path" value="%s">`+
+				`<span id="lblFolderSize">0</span><span id="lblMaxSize">9999999</span>`, remoteSuffix(dir))
 			entry := func(s, kind string) {
 				parent, _ := splitRemote(s)
 				if parent != dir || s == "" {
@@ -243,7 +244,10 @@ func TestStorageTree(t *testing.T) {
 }
 
 func TestStoragePathsAndStaleParent(t *testing.T) {
-	for _, s := range []string{"", "/r", "a/", "../file", "a/../b", "a\\\\b", "a/./b", "a?b", "%2f", " name", "a/ b", "a//b", "a:b", "a#b", "a\nb"} {
+	for _, s := range []string{
+		"", "/r", "a/", "../file", "a/../b", "a\\\\b", "a/./b", "a?b", "%2f",
+		" name", "a/ b", "a//b", "a:b", "a#b", "a\nb",
+	} {
 		if RemotePath(s) == nil {
 			t.Fatal(s)
 		}
@@ -275,7 +279,10 @@ func TestStorageRequiresVerifiedDestination(t *testing.T) {
 		{Action: "move", Remote: "source", Target: "dir/new"},
 		{Action: "rename", Remote: "dir/existing", Target: "new"},
 	} {
-		for _, scenario := range []string{"truncated-root", "missing-action", "extra-action", "duplicate-action", "truncated-recheck", "target-appeared"} {
+		for _, scenario := range []string{
+			"truncated-root", "missing-action", "extra-action",
+			"duplicate-action", "truncated-recheck", "target-appeared",
+		} {
 			t.Run(q.Action+"/"+scenario, func(t *testing.T) {
 				site, c := storageSite(t)
 				site.folders["dir"] = true
