@@ -14,6 +14,8 @@ import (
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 )
 
+// BotSite models one owner's listing and the endpoints that can change it.
+// Lost simulates a write that succeeded before the connection dropped.
 type BotSite struct {
 	name, Game, uid, Author, ID, Desc           string
 	Versions                                    []string
@@ -30,10 +32,29 @@ type BotSite struct {
 func (s *BotSite) listing() string {
 	row := ""
 	if len(s.Versions) > 0 && !s.deleted {
-		row = fmt.Sprintf(`<li><a class="botlistitem" data-gameid="%s" data-botid="%s" data-ext="rs" data-opensrc="%t" data-simpleio="%t" data-enablekeeprunning="%t"><h4>%s</h4><p class="botdesc">%s</p><p class="botversion"><span>%d</span></p></a><a name="btnRemoveBot"></a></li>`, s.Game, s.ID, s.Public, s.Simple, s.Persistent, html.EscapeString(s.name), html.EscapeString(s.Desc), len(s.Versions)-1)
+		row = fmt.Sprintf(
+			`<li><a class="botlistitem" data-gameid="%s" data-botid="%s" data-ext="rs" `+
+				`data-opensrc="%t" data-simpleio="%t" data-enablekeeprunning="%t">`+
+				`<h4>%s</h4><p class="botdesc">%s</p><p class="botversion"><span>%d</span></p>`+
+				`</a><a name="btnRemoveBot"></a></li>`,
+			s.Game, s.ID, s.Public, s.Simple, s.Persistent,
+			html.EscapeString(s.name), html.EscapeString(s.Desc), len(s.Versions)-1,
+		)
 	}
-	toggles := `<input type="checkbox" name="simpleio" disabled><input type="checkbox" name="enable_keep_running"><input type="checkbox" name="opensource"><textarea name="description"></textarea></form>`
-	data := `<a href="/user/` + s.uid + `">owner</a><div id="games">` + row + `</div><form id="frmCreateBot"><select name="game"><option value="` + Game + `" data-enable-simpleio="true">Amazons</option><option value="` + Other + `">Other</option></select><select name="extension"><option value="rs">Rust</option><option value="cpp17">C++</option></select><input name="id"><input name="name"><input name="source"><input name="code">` + toggles + `<form id="frmModifyBot"><input name="botid">` + toggles
+	const options = `<input type="checkbox" name="simpleio" disabled>` +
+		`<input type="checkbox" name="enable_keep_running">` +
+		`<input type="checkbox" name="opensource">` +
+		`<textarea name="description"></textarea>`
+	const createForm = `<form id="frmCreateBot"><select name="game">` +
+		`<option value="` + Game + `" data-enable-simpleio="true">Amazons</option>` +
+		`<option value="` + Other + `">Other</option></select>` +
+		`<select name="extension"><option value="rs">Rust</option>` +
+		`<option value="cpp17">C++</option></select>` +
+		`<input name="id"><input name="name"><input name="source"><input name="code">` +
+		options + `</form>`
+	const editForm = `<form id="frmModifyBot"><input name="botid">` + options + `</form>`
+	data := `<a href="/user/` + s.uid + `">owner</a><div id="games">` + row + `</div>` +
+		createForm + editForm
 	if s.ModifyHTML != nil {
 		return s.ModifyHTML(data)
 	}
@@ -45,15 +66,40 @@ func (s *BotSite) Detail() bz.Object {
 	for _, id := range s.Versions {
 		items = append(items, bz.Object{"_id": id, "disabled": false})
 	}
-	return bz.Object{"_id": s.ID, "game": bz.Object{"_id": s.Game, "name": "Amazons"}, "user": bz.Object{"_id": s.Author, "name": "Alice"}, "name": s.name, "desc": s.Desc, "extension": "rs", "opensource": s.Public, "enable_keep_running": s.Persistent, "simpleio": s.Simple, "deleted": s.deleted, "ranked": s.Ranked, "score": 1000, "versions": items}
+	return bz.Object{
+		"_id":                 s.ID,
+		"game":                bz.Object{"_id": s.Game, "name": "Amazons"},
+		"user":                bz.Object{"_id": s.Author, "name": "Alice"},
+		"name":                s.name,
+		"desc":                s.Desc,
+		"extension":           "rs",
+		"opensource":          s.Public,
+		"enable_keep_running": s.Persistent,
+		"simpleio":            s.Simple,
+		"deleted":             s.deleted,
+		"ranked":              s.Ranked,
+		"score":               1000,
+		"versions":            items,
+	}
 }
 
 func Bots(t *testing.T) (*BotSite, *bz.Client) {
-	s := &BotSite{name: "Demo", Game: Game, ID: Bot, uid: Account, Author: Account, Desc: "Amazons", Source: []byte("fn main() {}\n"), Replies: map[string]string{}, Lost: map[string]bool{}}
+	t.Helper()
+	s := &BotSite{
+		name:    "Demo",
+		Game:    Game,
+		ID:      Bot,
+		uid:     Account,
+		Author:  Account,
+		Desc:    "Amazons",
+		Source:  []byte("fn main() {}\n"),
+		Replies: map[string]string{},
+		Lost:    map[string]bool{},
+	}
 	c := Offline(t, func(r *http.Request) (*http.Response, error) {
 		if s.Extra != nil {
-			if resp, e := s.Extra(r); resp != nil || e != nil {
-				return resp, e
+			if resp, err := s.Extra(r); resp != nil || err != nil {
+				return resp, err
 			}
 		}
 		p := r.URL.Path
@@ -85,9 +131,9 @@ func Bots(t *testing.T) (*BotSite, *bz.Client) {
 		}
 		switch p {
 		case "/mybots/create":
-			f, _, e := r.FormFile("source")
-			if e != nil {
-				t.Fatal(e)
+			f, _, err := r.FormFile("source")
+			if err != nil {
+				t.Fatal(err)
 			}
 			s.Source, _ = io.ReadAll(f)
 			f.Close()
@@ -101,11 +147,11 @@ func Bots(t *testing.T) (*BotSite, *bz.Client) {
 					switches()
 				}
 			}
-			vid := Version
+			versionID := Version
 			if len(s.Versions) > 0 {
-				vid = Other
+				versionID = Other
 			}
-			s.Versions = append(s.Versions, vid)
+			s.Versions = append(s.Versions, versionID)
 			s.Desc = r.FormValue("description")
 		case "/mybots/modify":
 			if !s.ignoreEdit {
@@ -120,6 +166,7 @@ func Bots(t *testing.T) (*BotSite, *bz.Client) {
 		default:
 			t.Fatal("unexpected endpoint", p)
 		}
+		// Return EOF only after the simulated remote mutation.
 		if s.Lost[p] {
 			return nil, io.EOF
 		}
@@ -129,19 +176,39 @@ func Bots(t *testing.T) (*BotSite, *bz.Client) {
 }
 
 func Encode(v any) string {
-	b, e := json.Marshal(v)
-	if e != nil {
-		panic(e)
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
 	}
 	return string(b)
 }
 
 func BotDoc() bz.Object {
-	return bz.Object{"success": true, "bot": bz.Object{"_id": Bot, "name": "Demo", "desc": "test", "deleted": false, "user": bz.Object{"name": "Alice", "_id": Account}, "game": bz.Object{"_id": Game, "name": "Amazons"}, "ranked": true, "score": 1100, "simpleio": true, "enable_keep_running": false, "opensource": true, "extension": "rs", "versions": []any{bz.Object{"_id": Other, "disabled": false}, bz.Object{"_id": Version, "disabled": false}}}}
+	return bz.Object{
+		"success": true,
+		"bot": bz.Object{
+			"_id":                 Bot,
+			"name":                "Demo",
+			"desc":                "test",
+			"deleted":             false,
+			"user":                bz.Object{"name": "Alice", "_id": Account},
+			"game":                bz.Object{"_id": Game, "name": "Amazons"},
+			"ranked":              true,
+			"score":               1100,
+			"simpleio":            true,
+			"enable_keep_running": false,
+			"opensource":          true,
+			"extension":           "rs",
+			"versions": []any{
+				bz.Object{"_id": Other, "disabled": false},
+				bz.Object{"_id": Version, "disabled": false},
+			},
+		},
+	}
 }
 
-func SourceResponse(vid, text string) *http.Response {
+func SourceResponse(versionID, text string) *http.Response {
 	r := Response(200, text)
-	r.Header.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s.rs", vid))
+	r.Header.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s.rs", versionID))
 	return r
 }
