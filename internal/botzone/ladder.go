@@ -68,7 +68,10 @@ func (c *Client) historyRows(botID, uid string) ([]Object, error) {
 	return rows, nil
 }
 func (c *Client) History(botID string) (Object, error) {
-	rows, e := c.historyRows(botID, "")
+	return c.history(botID, "")
+}
+func (c *Client) history(botID, uid string) (Object, error) {
+	rows, e := c.historyRows(botID, uid)
 	if e != nil {
 		return nil, e
 	}

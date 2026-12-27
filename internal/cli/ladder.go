@@ -7,6 +7,7 @@ import (
 
 func (a *app) ladder() {
 	g := group(a.root, "ladder", "Read rankings and manage ladder participation")
+	a.challenge(g)
 	a.command(g, "board GAME [START END]", "Show a rank range (default top 10)", 1, 3, func(_ *cobra.Command, args []string) (any, error) {
 		start, end := 1, 10
 		if len(args) == 2 {

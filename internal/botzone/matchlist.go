@@ -347,7 +347,7 @@ func (c *Client) verifyReplay(row, info Object) (Object, error) {
 			return nil, Invalid("Conflicting opponent version ID.")
 		}
 		if p["bot_id"] == info["bot_id"] {
-			if p["version"] != info["version"] || p["name"] != info["name"] || p["author"] != info["author"] || v["player_id"] != nil && v["player_id"] != info["version_id"] || v["account_id"] != nil && v["account_id"] != info["author_id"] {
+			if !same(p["version"], info["version"]) || p["name"] != info["name"] || p["author"] != info["author"] || v["player_id"] != nil && v["player_id"] != info["version_id"] || v["account_id"] != nil && v["account_id"] != info["author_id"] {
 				return nil, Invalid("The replay does not match the specified Bot or version.")
 			}
 			found = append(found, i)
