@@ -1,3 +1,4 @@
+// Package localai relays one live Botzone match to a trusted local engine.
 package localai
 
 import (
@@ -17,67 +18,71 @@ import (
 )
 
 func lineup(c *bz.Client, game bz.Object, players []string) ([]bz.Object, error) {
-	low, high := game.Int("min_players"), game.Int("max_players")
-	if low < 1 || high < low {
+	minimum, maximum := game.Int("min_players"), game.Int("max_players")
+	if minimum < 1 || maximum < minimum {
 		return nil, bz.Invalid("Could not verify the player count. No match was created.")
 	}
-	if len(players) < low || len(players) > high {
-		count := strconv.Itoa(low)
-		if high != low {
-			count += " to " + strconv.Itoa(high)
+	if len(players) < minimum || len(players) > maximum {
+		count := strconv.Itoa(minimum)
+		if maximum != minimum {
+			count += " to " + strconv.Itoa(maximum)
 		}
 		return nil, bz.Invalid(fmt.Sprintf("%s requires %s players. Got %d.", game.String("game"), count, len(players)))
 	}
+
 	seats := []bz.Object{}
 	bots := map[string]bz.Object{}
-	local := 0
+	localCount := 0
 	for i, id := range players {
-		p := bz.Object{"seat": i, "player": id}
+		seat := bz.Object{"seat": i, "player": id}
 		if id == "me" {
-			local++
+			localCount++
 		} else {
 			if !bz.ValidID(id) {
 				return nil, bz.Invalid("Invalid Bot ID.")
 			}
-			b := bots[id]
-			if b == nil {
-				var e error
-				b, e = query.Public(c, id, false)
-				if e != nil {
-					return nil, e
+			// Repeated seats for the same Bot must use the same version.
+			bot := bots[id]
+			if bot == nil {
+				var err error
+				bot, err = query.Public(c, id, false)
+				if err != nil {
+					return nil, err
 				}
-				bots[id] = b
+				bots[id] = bot
 			}
-			if b["game_id"] != game["game_id"] || b["disabled"] != false {
+			if bot["game_id"] != game["game_id"] || bot["disabled"] != false {
 				return nil, bz.Invalid(fmt.Sprintf("Seat %d has a Bot for a different game or an unavailable version.", i))
 			}
-			p.With(bz.Subset(b, "version", "version_id"))
+			seat.With(bz.Subset(bot, "version", "version_id"))
 		}
-		seats = append(seats, p)
+		seats = append(seats, seat)
 	}
-	if local != 1 || len(players) < 2 {
+	if localCount != 1 || len(players) < 2 {
 		return nil, bz.Invalid("Specify exactly one me and at least one Bot ID.")
 	}
 	return seats, nil
 }
 
-func localResult(seat, n int, ev localEvent) (bz.Object, error) {
-	if len(ev.scores) == 0 {
+func localResult(seat, playerCount int, event localEvent) (bz.Object, error) {
+	if len(event.scores) == 0 {
 		return bz.Object{"result": "aborted", "scores": []float64{}, "rank": nil}, nil
 	}
-	if seat != ev.seat || len(ev.scores) != n {
+	if seat != event.seat || len(event.scores) != playerCount {
 		return nil, bz.Invalid("The reported seat or player count differs from the initial lineup. Check the replay.")
 	}
+
+	// Equal scores share a rank. Only two-player results map to win, loss or draw.
 	rank := 1
-	for _, score := range ev.scores {
-		if score > ev.scores[seat] {
+	for _, score := range event.scores {
+		if score > event.scores[seat] {
 			rank++
 		}
 	}
 	result := "finished"
-	if n == 2 {
+	if playerCount == 2 {
 		switch {
-		case ev.scores[seat] > ev.scores[1-seat]:
+		case event.scores[seat] > event.scores[1-seat]:
 			result = "win"
 		case rank == 2:
 			result = "loss"
@@ -85,44 +90,48 @@ func localResult(seat, n int, ev localEvent) (bz.Object, error) {
 			result = "draw"
 		}
 	}
-	return bz.Object{"result": result, "rank": rank, "scores": ev.scores}, nil
+	return bz.Object{"result": result, "rank": rank, "scores": event.scores}, nil
 }
 
-func sameMove(prev, current string) bool {
-	if prev == current {
+// After an uncertain delivery, equivalent JSON or simple I/O can represent
+// the same turn even when the spelling or whitespace has changed.
+func sameMove(previous, current string) bool {
+	if previous == current {
 		return true
 	}
-	s := strings.TrimSpace(prev)
+	s := strings.TrimSpace(previous)
 	if len(s) > 0 && strings.ContainsRune("{[\"", rune(s[0])) {
 		var a, b any
-		if bz.DecodeGameJSON(prev, &a) && bz.DecodeGameJSON(current, &b) {
+		if bz.DecodeGameJSON(previous, &a) && bz.DecodeGameJSON(current, &b) {
 			return bz.EqualGameJSON(a, b)
 		}
 	}
-	return slices.Equal(strings.Fields(prev), strings.Fields(current))
+	return slices.Equal(strings.Fields(previous), strings.Fields(current))
 }
 
 type localRelay struct {
 	api      *localAPI
-	mid      string
+	matchID  string
 	progress io.Writer
 	sleep    func(time.Duration) error
 }
 
-func (r *localRelay) next(prev, reply string) (localEvent, error) {
+// A poll can submit a move and read the next turn in one request.
+// Keep the reply for a retry only if the transport knows it was never sent.
+func (r *localRelay) next(previous, reply string) (localEvent, error) {
 	var empty localEvent
 	uncertain := false
-	for i := 0; i < 6; i++ {
-		if i > 0 {
-			if e := r.sleep(time.Second); e != nil {
-				return empty, e
+	for attempt := 0; attempt < 6; attempt++ {
+		if attempt > 0 {
+			if err := r.sleep(time.Second); err != nil {
+				return empty, err
 			}
 		}
-		if e := r.api.ctx.Err(); e != nil {
-			return empty, e
+		if err := r.api.ctx.Err(); err != nil {
+			return empty, err
 		}
-		ev, e := r.api.poll(r.mid, reply)
-		switch e {
+		event, err := r.api.poll(r.matchID, reply)
+		switch err {
 		case notSent:
 			continue
 		case deliveryUnknown:
@@ -134,14 +143,21 @@ func (r *localRelay) next(prev, reply string) (localEvent, error) {
 			continue
 		case nil:
 			reply = ""
-			if ev.scores != nil || ev.move != "" && !(uncertain && sameMove(prev, ev.move)) {
-				return ev, nil
+			if event.scores != nil {
+				return event, nil
 			}
+			// Repeated moves are legitimate on confirmed turns. Suppress them
+			// only while waiting for evidence that an uncertain move arrived.
+			if event.move == "" || (uncertain && sameMove(previous, event.move)) {
+				continue
+			}
+			return event, nil
 		default:
-			return empty, e
+			return empty, err
 		}
 	}
-	link := bz.Site + "/match/" + r.mid
+
+	link := bz.Site + "/match/" + r.matchID
 	if uncertain {
 		return empty, bz.Invalid("Could not confirm move delivery. Forwarding stopped. Check " + link + " and do not restart automatically.")
 	}
@@ -156,22 +172,22 @@ type localPlayer interface {
 	Persistent() bool
 }
 
-func (r *localRelay) relay(player localPlayer, seat, n int) (bz.Object, error) {
+func (r *localRelay) relay(player localPlayer, seat, playerCount int) (bz.Object, error) {
 	var elapsed time.Duration
-	var prev, reply string
+	var previous, reply string
 	var mode any
 	for turns := 0; ; turns++ {
-		ev, e := r.next(prev, reply)
-		if e != nil {
-			return nil, e
+		event, err := r.next(previous, reply)
+		if err != nil {
+			return nil, err
 		}
-		if e = r.api.ctx.Err(); e != nil {
-			return nil, e
+		if err = r.api.ctx.Err(); err != nil {
+			return nil, err
 		}
-		if ev.scores != nil {
-			result, e := localResult(seat, n, ev)
-			if e != nil {
-				return nil, e
+		if event.scores != nil {
+			result, err := localResult(seat, playerCount, event)
+			if err != nil {
+				return nil, err
 			}
 			var average any
 			if turns > 0 {
@@ -179,11 +195,12 @@ func (r *localRelay) relay(player localPlayer, seat, n int) (bz.Object, error) {
 			}
 			return result.With(bz.Object{"turns": turns, "average_ms": average, "running": mode}), nil
 		}
-		prev = ev.move
+
+		previous = event.move
 		start := time.Now()
-		reply, e = player.Decide(r.api.ctx, prev)
-		if e != nil {
-			return nil, bz.Invalid(e.Error())
+		reply, err = player.Decide(r.api.ctx, previous)
+		if err != nil {
+			return nil, bz.Invalid(err.Error())
 		}
 		elapsed += time.Since(start)
 		mode = "normal"
@@ -196,47 +213,59 @@ func (r *localRelay) relay(player localPlayer, seat, n int) (bz.Object, error) {
 	}
 }
 
+// Play validates the engine, lineup and account before creating a real match.
+// It never starts a replacement if creation or move delivery is uncertain.
 func Play(c *bz.Client, gameName, path, protocol string, players []string, prompt KeyPrompt, progress io.Writer) (bz.Object, error) {
-	path, e := engine.Executable(path)
-	if e != nil {
-		return nil, bz.Invalid(e.Error())
+	path, err := engine.Executable(path)
+	if err != nil {
+		return nil, bz.Invalid(err.Error())
 	}
-	game, e := games.Select(c, gameName)
-	if e != nil {
-		return nil, e
+	game, err := games.Select(c, gameName)
+	if err != nil {
+		return nil, err
 	}
-	seats, e := lineup(c, game, players)
-	if e != nil {
-		return nil, e
+	seats, err := lineup(c, game, players)
+	if err != nil {
+		return nil, err
 	}
-	info, page, e := resolveLocalAI(c)
-	if e != nil {
-		return nil, e
+
+	info, page, err := resolveLocalAI(c)
+	if err != nil {
+		return nil, err
 	}
-	secret, e := localCredential(c, info, page, prompt)
-	if e != nil {
-		return nil, e
+	secret, err := localCredential(c, info, page, prompt)
+	if err != nil {
+		return nil, err
 	}
-	uid := info.String("account_id")
-	fmt.Fprintf(progress, "Match account %s. Key source %s.\n", uid, info["key_source"])
-	api := newAPI(c, uid, secret)
+	accountID := info.String("account_id")
+	fmt.Fprintf(progress, "Match account %s. Key source %s.\n", accountID, info["key_source"])
+
+	api := newAPI(c, accountID, secret)
 	name := game.String("game")
-	mid, e := api.create(name, seats)
-	if e != nil {
-		return nil, e
+	matchID, err := api.create(name, seats)
+	if err != nil {
+		return nil, err
 	}
 	seat := slices.Index(players, "me")
-	link := bz.Site + "/match/" + mid
+	link := bz.Site + "/match/" + matchID
 	fmt.Fprintf(progress, "Match created at %s. Local seat %d.\n", link, seat)
+
 	player := engine.New(path, name, protocol)
 	defer player.Close()
-	r := localRelay{api, mid, progress, c.Sleep}
-	result, e := r.relay(player, seat, len(seats))
+	relay := localRelay{api: api, matchID: matchID, progress: progress, sleep: c.Sleep}
+	result, err := relay.relay(player, seat, len(seats))
 	if c.Ctx.Err() != nil {
 		return nil, bz.Invalid("Local match interrupted. Check the match on Botzone. Do not restart automatically.")
 	}
-	if e != nil {
-		return nil, e
+	if err != nil {
+		return nil, err
 	}
-	return info.With(bz.Object{"game": name, "match_id": mid, "url": link, "seat": seat, "players": seats, "protocol": protocol}).With(result), nil
+	return info.With(bz.Object{
+		"game":     name,
+		"match_id": matchID,
+		"url":      link,
+		"seat":     seat,
+		"players":  seats,
+		"protocol": protocol,
+	}).With(result), nil
 }

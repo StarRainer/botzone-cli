@@ -16,16 +16,22 @@ import (
 
 func TestParsePoll(t *testing.T) {
 	body := "1 2\n" + testsite.Match + "\nfirst\n" + testsite.Version + " 1 2 2 0\n" + testsite.Bot + " 0 0"
-	ev, e := parsePoll(body, testsite.Match)
-	if e != nil || ev.move != "first" || ev.scores != nil {
-		t.Fatal(e, ev)
+	event, err := parsePoll(body, testsite.Match)
+	if err != nil || event.move != "first" || event.scores != nil {
+		t.Fatal(err, event)
 	}
-	ev, e = parsePoll(body, testsite.Bot)
-	if e != nil || ev.scores == nil || len(ev.scores) != 0 {
-		t.Fatal(e, ev)
+	event, err = parsePoll(body, testsite.Bot)
+	if err != nil || event.scores == nil || len(event.scores) != 0 {
+		t.Fatal(err, event)
 	}
-	for _, bad := range []string{"", "0 1", "0 0\nextra", "1 0\nbad\nmove", "0 1\n" + testsite.Match + " 0 2 1 nan", "2 0\n" + testsite.Match + "\na\n" + testsite.Match + "\nb", "0 1\n" + testsite.Match + " 2 2 1 1", "0 1\n" + testsite.Match + " 0 1 1e999"} {
-		if _, e := parsePoll(bad, testsite.Match); e == nil {
+	for _, bad := range []string{
+		"", "0 1", "0 0\nextra", "1 0\nbad\nmove",
+		"0 1\n" + testsite.Match + " 0 2 1 nan",
+		"2 0\n" + testsite.Match + "\na\n" + testsite.Match + "\nb",
+		"0 1\n" + testsite.Match + " 2 2 1 1",
+		"0 1\n" + testsite.Match + " 0 1 1e999",
+	} {
+		if _, err := parsePoll(bad, testsite.Match); err == nil {
 			t.Fatal(bad)
 		}
 	}
@@ -33,13 +39,19 @@ func TestParsePoll(t *testing.T) {
 		scores []float64
 		result string
 		rank   any
-	}{{[]float64{}, "aborted", nil}, {[]float64{1, 2}, "loss", 2}, {[]float64{2, 1}, "win", 1}, {[]float64{1, 1}, "draw", 1}, {[]float64{4, 1, 5, 4}, "finished", 2}} {
-		out, e := localResult(0, len(tc.scores), localEvent{scores: tc.scores})
-		if e != nil || out["result"] != tc.result || out["rank"] != tc.rank {
-			t.Fatal(out, e)
+	}{
+		{[]float64{}, "aborted", nil},
+		{[]float64{1, 2}, "loss", 2},
+		{[]float64{2, 1}, "win", 1},
+		{[]float64{1, 1}, "draw", 1},
+		{[]float64{4, 1, 5, 4}, "finished", 2},
+	} {
+		out, err := localResult(0, len(tc.scores), localEvent{scores: tc.scores})
+		if err != nil || out["result"] != tc.result || out["rank"] != tc.rank {
+			t.Fatal(out, err)
 		}
 	}
-	if _, e = localResult(0, 2, localEvent{seat: 1, scores: []float64{2, 1}}); e == nil {
+	if _, err = localResult(0, 2, localEvent{seat: 1, scores: []float64{2, 1}}); err == nil {
 		t.Fatal("wrong seat")
 	}
 }
@@ -50,7 +62,14 @@ func TestLocalAccess(t *testing.T) {
 		pause, body, code string
 		delay             any
 	}{
-		{429, "150", "mockOnly", "RATE_LIMITED", 150}, {403, "60", "", "RATE_LIMITED", 60}, {403, "", "", "LOCALAI_ACCESS_DENIED", nil}, {401, "", "", "LOCALAI_ACCESS_DENIED", nil}, {503, "90", "", "HTTP_ERROR", 90}, {429, "0", "", "RATE_LIMITED", 0}, {400, "", "", "REJECTED", nil}, {403, "4", "wait for another 150 seconds", "RATE_LIMITED", 150},
+		{429, "150", "mockOnly", "RATE_LIMITED", 150},
+		{403, "60", "", "RATE_LIMITED", 60},
+		{403, "", "", "LOCALAI_ACCESS_DENIED", nil},
+		{401, "", "", "LOCALAI_ACCESS_DENIED", nil},
+		{503, "90", "", "HTTP_ERROR", 90},
+		{429, "0", "", "RATE_LIMITED", 0},
+		{400, "", "", "REJECTED", nil},
+		{403, "4", "wait for another 150 seconds", "RATE_LIMITED", 150},
 	} {
 		for _, create := range []bool{false, true} {
 			c := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
@@ -73,7 +92,9 @@ func TestLocalAccess(t *testing.T) {
 				_, err = api.poll(testsite.Match, "")
 			}
 			info := bz.Report(err)
-			if bz.ErrorCode(err) != code || info["retry_after"] != tc.delay || strings.Contains(testsite.Encode(info), "mockOnly") || !create && info["match_id"] != testsite.Match {
+			if bz.ErrorCode(err) != code || info["retry_after"] != tc.delay ||
+				strings.Contains(testsite.Encode(info), "mockOnly") ||
+				(!create && info["match_id"] != testsite.Match) {
 				t.Fatal(info, tc)
 			}
 		}
@@ -82,7 +103,10 @@ func TestLocalAccess(t *testing.T) {
 
 type fakePlayer struct{ calls int }
 
-func (p *fakePlayer) Decide(context.Context, string) (string, error) { p.calls++; return "PASS", nil }
+func (p *fakePlayer) Decide(context.Context, string) (string, error) {
+	p.calls++
+	return "PASS", nil
+}
 
 func (p *fakePlayer) Persistent() bool { return false }
 
@@ -108,13 +132,13 @@ func TestRelayDelivery(t *testing.T) {
 			c := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
 				replies = append(replies, r.Header.Get("X-Match-"+testsite.Match))
 				turn := len(replies)
-				if turn == 1 || scenario == "same" && turn == 2 {
+				if turn == 1 || (scenario == "same" && turn == 2) {
 					if scenario == "cancelled" {
 						cancel()
 					}
 					return testsite.Response(200, "1 0\n"+testsite.Match+"\n"+`{"a":1,"b":2}`), nil
 				}
-				if scenario == "same" || scenario == "recovered" && turn == 7 {
+				if scenario == "same" || (scenario == "recovered" && turn == 7) {
 					return testsite.Response(200, "0 1\n"+testsite.Match+" 0 2 2 0"), nil
 				}
 				if scenario == "no-result" {
@@ -133,28 +157,36 @@ func TestRelayDelivery(t *testing.T) {
 			})
 			c.Ctx = ctx
 			log := &bytes.Buffer{}
-			r := localRelay{newAPI(c, testsite.Account, "fake"), testsite.Match, log, c.Sleep}
+			relay := localRelay{
+				api:      newAPI(c, testsite.Account, "fake"),
+				matchID:  testsite.Match,
+				progress: log,
+				sleep:    c.Sleep,
+			}
 			p := &fakePlayer{}
-			out, e := r.relay(p, 0, 2)
+			out, err := relay.relay(p, 0, 2)
 			switch scenario {
 			case "recovered":
-				if e != nil || out["result"] != "win" || p.calls != 1 || !slices.Equal(replies, []string{"", "PASS", "PASS", "PASS", "", "", ""}) {
-					t.Fatal(e, out, replies)
+				// Two unsent requests may be retried. The 503 makes delivery
+				// uncertain, so every later request must omit the reply.
+				want := []string{"", "PASS", "PASS", "PASS", "", "", ""}
+				if err != nil || out["result"] != "win" || p.calls != 1 || !slices.Equal(replies, want) {
+					t.Fatal(err, out, replies)
 				}
 			case "same":
-				if e != nil || p.calls != 2 || out["turns"] != 2 {
-					t.Fatal(e, out)
+				if err != nil || p.calls != 2 || out["turns"] != 2 {
+					t.Fatal(err, out)
 				}
 			case "cancelled":
-				if e == nil || p.calls != 0 || len(replies) != 1 {
-					t.Fatal(e)
+				if err == nil || p.calls != 0 || len(replies) != 1 {
+					t.Fatal(err)
 				}
 			default:
-				if e == nil || len(replies) != 7 || p.calls != 1 {
-					t.Fatal(e, replies)
+				if err == nil || len(replies) != 7 || p.calls != 1 {
+					t.Fatal(err, replies)
 				}
-				if scenario == "unknown" && (!strings.Contains(e.Error(), testsite.Match) || replies[6] != "") {
-					t.Fatal(e, replies)
+				if scenario == "unknown" && (!strings.Contains(err.Error(), testsite.Match) || replies[6] != "") {
+					t.Fatal(err, replies)
 				}
 			}
 		})
@@ -165,9 +197,9 @@ func TestMatchCreation(t *testing.T) {
 	localEnv(t)
 	t.Setenv("BOTZONE_USER_ID", testsite.Account)
 	t.Setenv(localKeyEnv, "mock/+")
-	path, e := os.Executable()
-	if e != nil {
-		t.Fatal(e)
+	path, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, scenario := range []string{"success", "lost", "unsent", "partial", "redirect", "invalid-count", "rejected"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -187,12 +219,16 @@ func TestMatchCreation(t *testing.T) {
 					botReads++
 					return nil, nil
 				}
-				if !strings.HasPrefix(r.URL.EscapedPath(), "/api/"+testsite.Account+"/mock%2F%2B/") || r.Header.Get("Cache-Control") != "no-cache" {
+				if !strings.HasPrefix(r.URL.EscapedPath(), "/api/"+testsite.Account+"/mock%2F%2B/") ||
+					r.Header.Get("Cache-Control") != "no-cache" {
 					t.Fatal("bad API scope")
 				}
 				if strings.HasSuffix(r.URL.Path, "/runmatch") {
 					created++
-					if r.Header.Get("X-Game") != "Other" || r.Header.Get("X-Player-0") != testsite.Version || r.Header.Get("X-Player-1") != "me" || r.Header.Get("X-Player-2") != testsite.Version {
+					if r.Header.Get("X-Game") != "Other" ||
+						r.Header.Get("X-Player-0") != testsite.Version ||
+						r.Header.Get("X-Player-1") != "me" ||
+						r.Header.Get("X-Player-2") != testsite.Version {
 						t.Fatal("invalid seats")
 					}
 					switch scenario {
@@ -219,22 +255,23 @@ func TestMatchCreation(t *testing.T) {
 				players = append(players, testsite.Bot, testsite.Bot)
 			}
 			var log bytes.Buffer
-			out, e := Play(c, "Other", path, "json", players, nil, &log)
+			out, err := Play(c, "Other", path, "json", players, nil, &log)
 			if strings.Contains(testsite.Encode(out)+log.String(), "mock") {
 				t.Fatal("secret in output")
 			}
 			if scenario == "invalid-count" {
-				if e == nil || botReads+created+polls != 0 {
-					t.Fatal(e)
+				if err == nil || botReads+created+polls != 0 {
+					t.Fatal(err)
 				}
 				return
 			}
 			if botReads != 1 || created != 1 {
-				t.Fatal(botReads, created, e)
+				t.Fatal(botReads, created, err)
 			}
 			if scenario == "success" {
-				if e != nil || polls != 1 || out["running"] != nil || out["rank"] != 1 || out["average_ms"] != nil || out["key_source"] != "environment" {
-					t.Fatal(out, e)
+				if err != nil || polls != 1 || out["running"] != nil || out["rank"] != 1 ||
+					out["average_ms"] != nil || out["key_source"] != "environment" {
+					t.Fatal(out, err)
 				}
 			} else {
 				code := "WRITE_UNKNOWN"
@@ -243,8 +280,8 @@ func TestMatchCreation(t *testing.T) {
 				} else if scenario == "rejected" {
 					code = "LOCALAI_ACCESS_DENIED"
 				}
-				if polls != 0 || bz.ErrorCode(e) != code {
-					t.Fatal(e, polls)
+				if polls != 0 || bz.ErrorCode(err) != code {
+					t.Fatal(err, polls)
 				}
 			}
 		})

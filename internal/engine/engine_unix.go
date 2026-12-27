@@ -18,14 +18,16 @@ func validExecutable(path string, header []byte) bool {
 	}
 	if bytes.HasPrefix(header, []byte("#!")) {
 		args := bytes.Fields(header[2:])
-		return len(args) > 0 && !bytes.ContainsRune(header, '\r') && unix.Access(string(args[0]), unix.X_OK) == nil
+		return len(args) > 0 && !bytes.ContainsRune(header, '\r') &&
+			unix.Access(string(args[0]), unix.X_OK) == nil
 	}
 	if runtime.GOOS == "darwin" {
 		if len(header) < 4 {
 			return false
 		}
-		for _, n := range []uint32{binary.BigEndian.Uint32(header), binary.LittleEndian.Uint32(header)} {
-			switch n {
+		// Accept Mach-O and universal binaries in either byte order.
+		for _, magic := range []uint32{binary.BigEndian.Uint32(header), binary.LittleEndian.Uint32(header)} {
+			switch magic {
 			case 0xfeedface, 0xfeedfacf, 0xcafebabe, 0xcafebabf:
 				return true
 			}
@@ -34,10 +36,13 @@ func validExecutable(path string, header []byte) bool {
 	}
 	return bytes.HasPrefix(header, []byte("\x7fELF"))
 }
+
+// A new session gives the engine its own process group. The negative PID
+// addresses that whole group, including workers that outlive their parent.
 func startGroup(cmd *exec.Cmd) (func(), error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if e := cmd.Start(); e != nil {
-		return nil, e
+	if err := cmd.Start(); err != nil {
+		return nil, err
 	}
 	return func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }, nil
 }

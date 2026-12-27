@@ -14,41 +14,46 @@ import (
 	"unicode/utf8"
 )
 
-const marker = ">>>BOTZONE_REQUEST_KEEP_RUNNING<<<"
-const outputLimit = 256 << 10
+const (
+	marker      = ">>>BOTZONE_REQUEST_KEEP_RUNNING<<<"
+	outputLimit = 256 << 10
+)
 
 var errProcess = errors.New("Could not start or communicate with the local engine. Check the executable and protocol.")
 
+// Executable resolves the path and checks the native header or interpreter.
+// The caller must trust the program and any workers it starts.
 func Executable(path string) (string, error) {
 	bad := errors.New("Specify a trusted executable for this operating system. Check permissions and script line endings.")
-	p, e := filepath.Abs(path)
-	if e != nil {
+	resolved, err := filepath.Abs(path)
+	if err != nil {
 		return "", bad
 	}
-	p, e = filepath.EvalSymlinks(p)
-	if e != nil {
+	resolved, err = filepath.EvalSymlinks(resolved)
+	if err != nil {
 		return "", bad
 	}
-	info, e := os.Stat(p)
-	if e != nil || !info.Mode().IsRegular() {
+	info, err := os.Stat(resolved)
+	if err != nil || !info.Mode().IsRegular() {
 		return "", bad
 	}
-	f, e := os.Open(p)
-	if e != nil {
+	file, err := os.Open(resolved)
+	if err != nil {
 		return "", bad
 	}
-	defer f.Close()
-	b, e := io.ReadAll(io.LimitReader(f, 512))
-	if e != nil {
+	defer file.Close()
+	prefix, err := io.ReadAll(io.LimitReader(file, 512))
+	if err != nil {
 		return "", bad
 	}
-	header, _, _ := bytes.Cut(b, []byte("\n"))
-	if !validExecutable(p, header) {
+	header, _, _ := bytes.Cut(prefix, []byte("\n"))
+	if !validExecutable(resolved, header) {
 		return "", bad
 	}
-	return p, nil
+	return resolved, nil
 }
 
+// Engine retains the turn history for a single match, even across process restarts.
 type Engine struct {
 	path       string
 	chat       *conversation
@@ -56,6 +61,7 @@ type Engine struct {
 	persistent bool
 	timeout    time.Duration
 }
+
 type process struct {
 	in, out *os.File
 	reader  *bufio.Reader
@@ -64,18 +70,32 @@ type process struct {
 	exit    error
 }
 
+// New prepares a match. The first call to Decide starts the executable.
 func New(path, game, protocol string) *Engine {
 	return &Engine{path: path, chat: newConversation(game, protocol), timeout: 10 * time.Second}
 }
+
+// Persistent reports whether the engine requested another turn in the same process.
 func (e *Engine) Persistent() bool { return e.persistent }
-func (e *Engine) start() error {
-	cmd := exec.Command(e.path)
-	cmd.Env = []string{}
-	for _, s := range os.Environ() {
-		if !strings.HasPrefix(strings.ToUpper(s), "BOTZONE_") {
-			cmd.Env = append(cmd.Env, s)
+
+// Keep the user's runtime environment, excluding all Botzone settings. A
+// non-nil empty slice prevents exec.Cmd from inheriting the full environment.
+func engineEnvironment() []string {
+	env := []string{}
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(strings.ToUpper(entry), "BOTZONE_") {
+			env = append(env, entry)
 		}
 	}
+	return env
+}
+
+func (e *Engine) start() error {
+	cmd := exec.Command(e.path)
+	cmd.Env = engineEnvironment()
+
+	// Own the relay ends of both pipes so Wait cannot close them before the
+	// final response has been read.
 	stdin, in, err := os.Pipe()
 	if err != nil {
 		return errProcess
@@ -94,11 +114,23 @@ func (e *Engine) start() error {
 		out.Close()
 		return errProcess
 	}
-	p := &process{in: in, out: out, reader: bufio.NewReaderSize(out, outputLimit+1), stop: stop, done: make(chan struct{})}
+
+	p := &process{
+		in:     in,
+		out:    out,
+		reader: bufio.NewReaderSize(out, outputLimit+1),
+		stop:   stop,
+		done:   make(chan struct{}),
+	}
 	e.process = p
-	go func() { p.exit = cmd.Wait(); close(p.done) }()
+	go func() {
+		p.exit = cmd.Wait()
+		close(p.done)
+	}()
 	return nil
 }
+
+// Close stops the process group and releases the relay's pipe handles.
 func (e *Engine) Close() {
 	if p := e.process; p != nil {
 		e.process = nil
@@ -118,8 +150,10 @@ type turn struct {
 	err   error
 }
 
+// A newline-terminated marker ends a persistent turn. A clean exit instead
+// ends a one-shot turn, but cannot complete a turn that began in persistent mode.
 func (p *process) exchange(ctx context.Context, input string, continuing bool) turn {
-	if _, e := io.WriteString(p.in, input); e != nil {
+	if _, err := io.WriteString(p.in, input); err != nil {
 		return turn{err: errProcess}
 	}
 	var lines []string
@@ -130,7 +164,7 @@ func (p *process) exchange(ctx context.Context, input string, continuing bool) t
 		if size > outputLimit || errors.Is(err, bufio.ErrBufferFull) {
 			return turn{err: errors.New("The engine produced too much output for one turn.")}
 		}
-		if err != nil && err != io.EOF || !utf8.Valid(raw) {
+		if (err != nil && err != io.EOF) || !utf8.Valid(raw) {
 			return turn{err: errProcess}
 		}
 		if len(raw) > 0 {
@@ -156,6 +190,8 @@ func (p *process) exchange(ctx context.Context, input string, continuing bool) t
 		}
 	}
 }
+
+// Decide sends one request and returns the response in Botzone's wire format.
 func (e *Engine) Decide(ctx context.Context, request string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()
@@ -174,6 +210,7 @@ func (e *Engine) Decide(ctx context.Context, request string) (string, error) {
 			return "", err
 		}
 	}
+
 	p, continuing := e.process, e.persistent
 	if continuing {
 		select {
@@ -182,6 +219,8 @@ func (e *Engine) Decide(ctx context.Context, request string) (string, error) {
 		default:
 		}
 	}
+
+	// Let the exchange finish even if a timeout stops the caller from receiving.
 	result := make(chan turn, 1)
 	go func() { result <- p.exchange(ctx, input, continuing) }()
 	select {
@@ -191,14 +230,14 @@ func (e *Engine) Decide(ctx context.Context, request string) (string, error) {
 			return "", errors.New("The local engine timed out. Check the protocol, line endings and output flushing.")
 		}
 		return "", ctx.Err()
-	case r := <-result:
-		if !r.keep {
+	case reply := <-result:
+		if !reply.keep {
 			e.Close()
 		}
-		if r.err != nil {
-			return "", r.err
+		if reply.err != nil {
+			return "", reply.err
 		}
-		e.persistent = r.keep
-		return e.chat.reply(r.lines, r.keep)
+		e.persistent = reply.keep
+		return e.chat.reply(reply.lines, reply.keep)
 	}
 }

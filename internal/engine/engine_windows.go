@@ -20,57 +20,65 @@ func validExecutable(path string, header []byte) bool {
 // Assign the suspended process to the job before any engine code can start a
 // worker. Closing the job also ends workers if the relay itself is terminated.
 func startGroup(cmd *exec.Cmd) (func(), error) {
-	job, e := windows.CreateJobObject(nil, nil)
-	if e != nil {
-		return nil, e
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return nil, err
 	}
 	closeJob := func() { windows.CloseHandle(job) }
 	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, e = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); e != nil {
+	_, err = windows.SetInformationJobObject(
+		job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)),
+	)
+	if err != nil {
 		closeJob()
-		return nil, e
+		return nil, err
 	}
+
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
-	if e = cmd.Start(); e != nil {
+	if err = cmd.Start(); err != nil {
 		closeJob()
-		return nil, e
+		return nil, err
 	}
-	if e = attach(job, uint32(cmd.Process.Pid)); e != nil {
+	if err = attach(job, uint32(cmd.Process.Pid)); err != nil {
 		cmd.Process.Kill()
 		closeJob()
 		cmd.Wait()
-		return nil, e
+		return nil, err
 	}
 	return closeJob, nil
 }
+
+// The initial thread is suspended until the process belongs to the job.
 func attach(job windows.Handle, pid uint32) error {
-	proc, e := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, pid)
-	if e != nil {
-		return e
+	proc, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, pid)
+	if err != nil {
+		return err
 	}
 	defer windows.CloseHandle(proc)
-	if e = windows.AssignProcessToJobObject(job, proc); e != nil {
-		return e
+	if err = windows.AssignProcessToJobObject(job, proc); err != nil {
+		return err
 	}
-	snapshot, e := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
-	if e != nil {
-		return e
+
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
+	if err != nil {
+		return err
 	}
 	defer windows.CloseHandle(snapshot)
 	var entry windows.ThreadEntry32
 	entry.Size = uint32(unsafe.Sizeof(entry))
-	for e = windows.Thread32First(snapshot, &entry); e == nil; e = windows.Thread32Next(snapshot, &entry) {
+	for err = windows.Thread32First(snapshot, &entry); err == nil; err = windows.Thread32Next(snapshot, &entry) {
 		if entry.OwnerProcessID != pid {
 			continue
 		}
-		thread, e := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, entry.ThreadID)
-		if e != nil {
-			return e
+		thread, err := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, entry.ThreadID)
+		if err != nil {
+			return err
 		}
 		defer windows.CloseHandle(thread)
-		_, e = windows.ResumeThread(thread)
-		return e
+		_, err = windows.ResumeThread(thread)
+		return err
 	}
-	return e
+	return err
 }

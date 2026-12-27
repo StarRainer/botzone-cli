@@ -14,8 +14,8 @@ func localEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{"BOTZONE_USER_ID", localKeyEnv} {
 		t.Setenv(key, "")
-		if e := os.Unsetenv(key); e != nil {
-			t.Fatal(e)
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
@@ -32,29 +32,37 @@ func TestOnlineKey(t *testing.T) {
 		}
 		return testsite.Response(200, testsite.ListingHTML()+form), nil
 	})
-	out, e := CheckKey(c)
-	if e != nil || out["key_source"] != "online" || out["available"] != true || calls != 1 || strings.Contains(testsite.Encode(out), "ab%") {
-		t.Fatal(out, e)
+	out, err := CheckKey(c)
+	if err != nil || out["key_source"] != "online" || out["available"] != true ||
+		calls != 1 || strings.Contains(testsite.Encode(out), "ab%") {
+		t.Fatal(out, err)
 	}
-	info, page, e := resolveLocalAI(c)
-	if e != nil {
-		t.Fatal(e)
+	info, page, err := resolveLocalAI(c)
+	if err != nil {
+		t.Fatal(err)
 	}
-	secret, e := localCredential(c, info, page, nil)
-	if e != nil || secret != "ab%2F+" || calls != 2 {
-		t.Fatal("single decode", e)
+	secret, err := localCredential(c, info, page, nil)
+	if err != nil || secret != "ab%2F+" || calls != 2 {
+		t.Fatal("single decode", err)
 	}
-	for _, bad := range []string{"", form + form, strings.Replace(form, link, "https://wrong.test"+link, 1), strings.Replace(form, testsite.Account, testsite.Bot, 1), strings.Replace(form, "frmLocalAIConfig", "other", 1), strings.Replace(form, "ab%252F%2B", "%2e%2e", 1), strings.Replace(form, link, link+`" href="`+link, 1)} {
-		if _, e := onlineKey(testsite.Account, bad); e == nil || strings.Contains(e.Error(), "ab%") {
+	for _, bad := range []string{
+		"", form + form,
+		strings.Replace(form, link, "https://wrong.test"+link, 1),
+		strings.Replace(form, testsite.Account, testsite.Bot, 1),
+		strings.Replace(form, "frmLocalAIConfig", "other", 1),
+		strings.Replace(form, "ab%252F%2B", "%2e%2e", 1),
+		strings.Replace(form, link, link+`" href="`+link, 1),
+	} {
+		if _, err := onlineKey(testsite.Account, bad); err == nil || strings.Contains(err.Error(), "ab%") {
 			t.Fatal("bad link")
 		}
 	}
 	t.Setenv(localKeyEnv, "synthetic")
 	t.Setenv("BOTZONE_USER_ID", testsite.Bot)
-	if _, e := CheckKey(c); e == nil {
+	if _, err := CheckKey(c); err == nil {
 		t.Fatal("ignored mismatch")
 	}
-	if _, e := ConfigureKey(c, "", true, nil); e == nil {
+	if _, err := ConfigureKey(c, "", true, nil); err == nil {
 		t.Fatal("removed another key")
 	}
 }
@@ -63,7 +71,7 @@ func TestSavedKeys(t *testing.T) {
 	localEnv(t)
 	c := testsite.Offline(t, nil)
 	c.Cookie = ""
-	if _, e := CheckKey(c); e == nil {
+	if _, err := CheckKey(c); err == nil {
 		t.Fatal("missing account")
 	}
 	prompt := func(id string, save bool) (string, error) {
@@ -72,51 +80,51 @@ func TestSavedKeys(t *testing.T) {
 		}
 		return "synthetic", nil
 	}
-	if _, e := ConfigureKey(c, testsite.Account, false, prompt); e != nil {
-		t.Fatal(e)
+	if _, err := ConfigureKey(c, testsite.Account, false, prompt); err != nil {
+		t.Fatal(err)
 	}
 	for _, bad := range []string{" ", ".", "..", "too-long-key", "line\n", "a\tb"} {
-		if _, e := ConfigureKey(c, testsite.Account, false, func(string, bool) (string, error) { return bad, nil }); e == nil {
+		if _, err := ConfigureKey(c, testsite.Account, false, func(string, bool) (string, error) { return bad, nil }); err == nil {
 			t.Fatal("accepted malformed key")
 		}
 	}
-	out, e := CheckKey(c)
-	if e != nil || out["login_account"] != nil || out["key_source"] != "saved" || out["available"] != false {
-		t.Fatal(e, out)
+	out, err := CheckKey(c)
+	if err != nil || out["login_account"] != nil || out["key_source"] != "saved" || out["available"] != false {
+		t.Fatal(err, out)
 	}
-	v, e := localCredential(c, out, "", nil)
-	if e != nil || v != "synthetic" {
+	v, err := localCredential(c, out, "", nil)
+	if err != nil || v != "synthetic" {
 		t.Fatal("saved key lost")
 	}
-	if e = os.Rename(keyPath(c, testsite.Account), keyPath(c, testsite.Other)); e != nil {
-		t.Fatal(e)
+	if err = os.Rename(keyPath(c, testsite.Account), keyPath(c, testsite.Other)); err != nil {
+		t.Fatal(err)
 	}
-	out, e = CheckKey(c)
-	if e != nil || out["account_id"] != testsite.Other {
-		t.Fatal(e, out)
+	out, err = CheckKey(c)
+	if err != nil || out["account_id"] != testsite.Other {
+		t.Fatal(err, out)
 	}
-	if _, e = localCredential(c, out, "", nil); e == nil {
+	if _, err = localCredential(c, out, "", nil); err == nil {
 		t.Fatal("renamed key accepted")
 	}
 	t.Setenv(localKeyEnv, "temp")
-	if _, e = CheckKey(c); e == nil {
+	if _, err = CheckKey(c); err == nil {
 		t.Fatal("implicit key override")
 	}
 	t.Setenv("BOTZONE_USER_ID", testsite.Other)
-	if _, e = ConfigureKey(c, testsite.Other, false, nil); e == nil {
+	if _, err = ConfigureKey(c, testsite.Other, false, nil); err == nil {
 		t.Fatal("overwrote key")
 	}
-	if _, e = ConfigureKey(c, testsite.Other, true, nil); e != nil {
-		t.Fatal(e)
+	if _, err = ConfigureKey(c, testsite.Other, true, nil); err != nil {
+		t.Fatal(err)
 	}
-	out, e = CheckKey(c)
-	if e != nil || out["key_source"] != "environment" {
-		t.Fatal(out, e)
+	out, err = CheckKey(c)
+	if err != nil || out["key_source"] != "environment" {
+		t.Fatal(out, err)
 	}
-	if e = os.WriteFile(c.SessionFile(), []byte("broken"), 0600); e != nil {
-		t.Fatal(e)
+	if err = os.WriteFile(c.SessionFile(), []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
 	}
-	if _, e = CheckKey(c); bz.ErrorCode(e) != "AUTH_REQUIRED" {
-		t.Fatal("bad session should block", e)
+	if _, err = CheckKey(c); bz.ErrorCode(err) != "AUTH_REQUIRED" {
+		t.Fatal("bad session should block", err)
 	}
 }

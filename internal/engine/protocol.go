@@ -1,5 +1,5 @@
-// Package engine runs a trusted local Botzone engine without access to the
-// relay's Botzone environment variables, HTTP client or account settings.
+// Package engine runs a trusted local Bot and translates its standard I/O
+// to and from the LocalAI protocol.
 package engine
 
 import (
@@ -12,23 +12,28 @@ import (
 	"unicode/utf16"
 )
 
+// The engine protocol stays fixed. Botzone's wire format is detected for
+// each request so the reply can use the same representation.
 type conversation struct {
-	keys                []string
-	asJSON, wireJSON    bool
-	requests, responses []any
-	saved               map[string]any
+	coordinateKeys       []string
+	engineJSON, wireJSON bool
+	requests, responses  []any
+	saved                map[string]any
 }
 
 func newConversation(game, protocol string) *conversation {
-	c := &conversation{asJSON: protocol == "json", responses: []any{}}
+	c := &conversation{engineJSON: protocol == "json", responses: []any{}}
 	switch game {
 	case "Amazons":
-		c.keys = []string{"x0", "y0", "x1", "y1", "x2", "y2"}
+		c.coordinateKeys = []string{"x0", "y0", "x1", "y1", "x2", "y2"}
 	case "Ataxx":
-		c.keys = []string{"x0", "y0", "x1", "y1"}
+		c.coordinateKeys = []string{"x0", "y0", "x1", "y1"}
 	}
 	return c
 }
+
+// LocalAI carries replies in HTTP headers. Escape non-ASCII runes, including
+// both halves of a UTF-16 surrogate pair, without changing their JSON value.
 func compact(value any) string {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -48,114 +53,123 @@ func compact(value any) string {
 	}
 	return out.String()
 }
+
 func decode(raw string) (any, bool) {
 	if !json.Valid([]byte(raw)) {
 		return nil, false
 	}
-	d := json.NewDecoder(strings.NewReader(raw))
-	d.UseNumber()
-	var v any
-	err := d.Decode(&v)
-	return v, err == nil
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	err := decoder.Decode(&value)
+	return value, err == nil
 }
+
 func (c *conversation) coordinates(v any, toJSON bool) (any, error) {
-	bad := fmt.Errorf("Expected %d integer coordinates.", len(c.keys))
+	bad := fmt.Errorf("Expected %d integer coordinates.", len(c.coordinateKeys))
 	if toJSON {
-		s, ok := v.(string)
+		text, ok := v.(string)
 		if !ok {
 			return v, nil
 		}
-		parts := strings.Fields(s)
-		if len(parts) != len(c.keys) {
+		parts := strings.Fields(text)
+		if len(parts) != len(c.coordinateKeys) {
 			return nil, bad
 		}
-		obj := map[string]int{}
-		for i, k := range c.keys {
-			n, e := strconv.Atoi(parts[i])
-			if e != nil {
+		fields := map[string]int{}
+		for i, key := range c.coordinateKeys {
+			n, err := strconv.Atoi(parts[i])
+			if err != nil {
 				return nil, bad
 			}
-			obj[k] = n
+			fields[key] = n
 		}
-		return obj, nil
+		return fields, nil
 	}
-	obj, ok := v.(map[string]any)
+	fields, ok := v.(map[string]any)
 	if !ok {
 		return nil, bad
 	}
 	values := []string{}
-	for _, k := range c.keys {
-		n, ok := obj[k].(json.Number)
+	for _, key := range c.coordinateKeys {
+		n, ok := fields[key].(json.Number)
 		if !ok {
 			return nil, bad
 		}
-		v, e := n.Int64()
-		if e != nil {
+		coordinate, err := n.Int64()
+		if err != nil {
 			return nil, bad
 		}
-		values = append(values, strconv.FormatInt(v, 10))
+		values = append(values, strconv.FormatInt(coordinate, 10))
 	}
 	return strings.Join(values, " "), nil
 }
 
 func (c *conversation) receive(raw string, continuing bool) (string, error) {
-	var req any = raw
+	var request any = raw
 	c.wireJSON = false
-	trim := strings.TrimSpace(raw)
-	if c.asJSON || len(trim) > 0 && strings.ContainsRune("{[\"", rune(trim[0])) {
+	trimmed := strings.TrimSpace(raw)
+	if c.engineJSON || (len(trimmed) > 0 && strings.ContainsRune("{[\"", rune(trimmed[0]))) {
 		if obj, ok := decode(raw); ok {
-			req = obj
+			request = obj
 			c.wireJSON = true
 		}
 	}
-	if c.keys != nil {
-		if obj, ok := req.(map[string]any); ok && len(obj) == 1 {
-			if val, ok := obj["request"]; ok {
-				req = val
+
+	if c.coordinateKeys != nil {
+		// Only the coordinate adapters understand the single-field request wrapper.
+		if obj, ok := request.(map[string]any); ok && len(obj) == 1 {
+			if value, ok := obj["request"]; ok {
+				request = value
 			}
 		}
-		_, obj := req.(map[string]any)
-		if c.asJSON || obj {
-			var e error
-			req, e = c.coordinates(req, c.asJSON)
-			if e != nil {
-				return "", e
+		_, isObject := request.(map[string]any)
+		if c.engineJSON || isObject {
+			var err error
+			request, err = c.coordinates(request, c.engineJSON)
+			if err != nil {
+				return "", err
 			}
 		}
 	}
-	text, ok := req.(string)
-	if !c.asJSON && (!ok || strings.TrimSpace(text) == "" || strings.ContainsAny(text, "\r\n")) {
+	text, ok := request.(string)
+	if !c.engineJSON && (!ok || strings.TrimSpace(text) == "" || strings.ContainsAny(text, "\r\n")) {
 		return "", errors.New("Cannot convert this request to simple I/O. Check the game and protocol.")
 	}
-	c.requests = append(c.requests, req)
-	if c.asJSON {
-		if continuing {
-			return compact(req) + "\n", nil
+
+	c.requests = append(c.requests, request)
+	// A continuing process already has the history. A new process needs the
+	// complete exchange and any state returned on its preceding turn.
+	if continuing {
+		if c.engineJSON {
+			return compact(request) + "\n", nil
 		}
+		return text + "\n", nil
+	}
+	if c.engineJSON {
 		state := map[string]any{"requests": c.requests, "responses": c.responses}
 		for k, v := range c.saved {
 			state[k] = v
 		}
 		return compact(state) + "\n", nil
 	}
-	if continuing {
-		return text + "\n", nil
-	}
+
 	lines := []string{strconv.Itoa(len(c.requests))}
 	for i, response := range c.responses {
 		lines = append(lines, c.requests[i].(string), response.(string))
 	}
 	data, _ := c.saved["data"].(string)
-	global, _ := c.saved["globaldata"].(string)
-	return strings.Join(append(lines, text, data, global, ""), "\n"), nil
+	globalData, _ := c.saved["globaldata"].(string)
+	return strings.Join(append(lines, text, data, globalData, ""), "\n"), nil
 }
+
 func (c *conversation) reply(lines []string, persistent bool) (string, error) {
 	if len(lines) == 0 || strings.TrimSpace(lines[0]) == "" {
 		return "", errors.New("The local engine returned no response.")
 	}
 	var response any = lines[0]
 	c.saved = map[string]any{}
-	if c.asJSON {
+	if c.engineJSON {
 		if len(lines) != 1 {
 			return "", errors.New("A JSON response must occupy exactly one line.")
 		}
@@ -172,18 +186,21 @@ func (c *conversation) reply(lines []string, persistent bool) (string, error) {
 			}
 		}
 	} else if len(lines) > 2 {
+		// Simple I/O reserves the second line for debug text.
 		c.saved["data"] = lines[2]
 		c.saved["globaldata"] = strings.Join(lines[3:], "\n")
 	}
 	if persistent {
 		c.saved = nil
 	}
+
+	// Keep history in the engine's format before converting for transmission.
 	c.responses = append(c.responses, response)
-	if c.keys != nil && c.wireJSON != c.asJSON {
-		var e error
-		response, e = c.coordinates(response, c.wireJSON)
-		if e != nil {
-			return "", e
+	if c.coordinateKeys != nil && c.wireJSON != c.engineJSON {
+		var err error
+		response, err = c.coordinates(response, c.wireJSON)
+		if err != nil {
+			return "", err
 		}
 	}
 	out, ok := response.(string)
@@ -192,7 +209,8 @@ func (c *conversation) reply(lines []string, persistent bool) (string, error) {
 	} else if !ok {
 		return "", errors.New("Botzone expects simple I/O. No JSON adapter is available for this game.")
 	}
-	if strings.TrimSpace(out) == "" || len(out) > 8192 || strings.IndexFunc(out, func(r rune) bool { return r < 32 || r > 126 }) >= 0 {
+	if strings.TrimSpace(out) == "" || len(out) > 8192 ||
+		strings.IndexFunc(out, func(r rune) bool { return r < 32 || r > 126 }) >= 0 {
 		return "", errors.New("Use a nonempty response of at most 8192 printable ASCII characters.")
 	}
 	return out, nil

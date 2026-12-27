@@ -16,6 +16,7 @@ import (
 
 const localKeyEnv = "BOTZONE_LOCALAI_KEY"
 
+// KeyPrompt requests a key for one account, either to save or for one match.
 type KeyPrompt func(account string, save bool) (string, error)
 
 func targetAccount() (string, error) {
@@ -30,15 +31,16 @@ func keyPath(c *bz.Client, id string) string {
 	return filepath.Join(c.Home, "localai-"+id+bz.KeySuffix)
 }
 
+// KeyStatus lists local key sources without reading key contents or signing in.
 func KeyStatus(c *bz.Client) (bz.Object, error) {
-	target, e := targetAccount()
-	if e != nil {
-		return nil, e
+	target, err := targetAccount()
+	if err != nil {
+		return nil, err
 	}
 	ids := []string{}
-	files, e := os.ReadDir(c.Home)
-	if e != nil && !errors.Is(e, os.ErrNotExist) {
-		return nil, e
+	files, err := os.ReadDir(c.Home)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
 	for _, file := range files {
 		id := strings.TrimSuffix(strings.TrimPrefix(file.Name(), "localai-"), bz.KeySuffix)
@@ -47,194 +49,219 @@ func KeyStatus(c *bz.Client) (bz.Object, error) {
 		}
 	}
 	_, external := os.LookupEnv(localKeyEnv)
-	return bz.Object{"saved_accounts": ids, "external": external, "external_account": bz.OrNull(target), "can_save": true, "authenticated": nil}, nil
+	return bz.Object{
+		"saved_accounts":   ids,
+		"external":         external,
+		"external_account": bz.OrNull(target),
+		"can_save":         true,
+		"authenticated":    nil,
+	}, nil
 }
 
 func checkedKey(key string) (string, error) {
-	if !utf8.ValidString(key) || utf8.RuneCountInString(key) > 10 || strings.TrimSpace(key) == "" || key == "." || key == ".." || strings.IndexFunc(key, func(c rune) bool { return !unicode.IsPrint(c) }) >= 0 {
+	if !utf8.ValidString(key) || utf8.RuneCountInString(key) > 10 ||
+		strings.TrimSpace(key) == "" || key == "." || key == ".." ||
+		strings.IndexFunc(key, func(c rune) bool { return !unicode.IsPrint(c) }) >= 0 {
 		return "", bz.Invalid("Check the LocalAI key format.")
 	}
 	return key, nil
 }
 
-func ConfigureKey(c *bz.Client, uid string, remove bool, prompt KeyPrompt) (bz.Object, error) {
-	if e := c.Persistent(); e != nil {
-		return nil, e
+// ConfigureKey saves or removes the local key for a single account.
+func ConfigureKey(c *bz.Client, accountID string, remove bool, prompt KeyPrompt) (bz.Object, error) {
+	if err := c.Persistent(); err != nil {
+		return nil, err
 	}
-	if uid == "" {
-		target, e := targetAccount()
-		if e != nil {
-			return nil, e
+	if accountID == "" {
+		target, err := targetAccount()
+		if err != nil {
+			return nil, err
 		}
-		_, uid, e = c.Listing(target)
-		if bz.ErrorCode(e) == "AUTH_REQUIRED" {
+		_, accountID, err = c.Listing(target)
+		if bz.ErrorCode(err) == "AUTH_REQUIRED" {
 			return nil, bz.Invalid("Specify an account ID or sign in with botzone auth login first.")
 		}
-		if e != nil {
-			return nil, e
+		if err != nil {
+			return nil, err
 		}
 	}
-	if !bz.ValidID(uid) {
+	if !bz.ValidID(accountID) {
 		return nil, bz.Invalid("Invalid LocalAI account ID.")
 	}
-	path := keyPath(c, uid)
-	if st, e := os.Lstat(path); e == nil && !st.Mode().IsRegular() || e != nil && !errors.Is(e, os.ErrNotExist) {
+
+	path := keyPath(c, accountID)
+	info, err := os.Lstat(path)
+	if (err == nil && !info.Mode().IsRegular()) || (err != nil && !errors.Is(err, os.ErrNotExist)) {
 		return nil, bz.Invalid("Cannot safely access the LocalAI credentials file.")
 	}
 	_, external := os.LookupEnv(localKeyEnv)
 	if remove {
-		if e := bz.RemoveFile(path); e != nil {
-			return nil, e
+		if err := bz.RemoveFile(path); err != nil {
+			return nil, err
 		}
 	} else {
 		if external {
 			return nil, bz.Invalid("BOTZONE_LOCALAI_KEY takes precedence. Unset it before saving.")
 		}
-		v, e := prompt(uid, true)
-		if e != nil {
-			return nil, e
+		key, err := prompt(accountID, true)
+		if err != nil {
+			return nil, err
 		}
-		v, e = checkedKey(v)
-		if e != nil {
-			return nil, e
+		key, err = checkedKey(key)
+		if err != nil {
+			return nil, err
 		}
-		if e = bz.SaveProtected(path, []byte(uid+"\n"+v)); e != nil {
+		if err = bz.SaveProtected(path, []byte(accountID+"\n"+key)); err != nil {
 			return nil, bz.Invalid("Could not safely save the LocalAI key on this machine.")
 		}
 	}
-	return bz.Object{"account_id": uid, "saved": !remove, "external": external, "authenticated": nil}, nil
+	return bz.Object{
+		"account_id":    accountID,
+		"saved":         !remove,
+		"external":      external,
+		"authenticated": nil,
+	}, nil
 }
 
 // Inspect the official form only. Never navigate to or display the connection URL.
-func onlineKey(uid, src string) (string, error) {
-	z := html.NewTokenizer(strings.NewReader(src))
+func onlineKey(accountID, src string) (string, error) {
+	tokenizer := html.NewTokenizer(strings.NewReader(src))
 	var links []string
-	active := false
+	inConfigForm := false
 	for {
-		kind := z.Next()
+		kind := tokenizer.Next()
 		if kind == html.ErrorToken {
 			break
 		}
 		if kind != html.StartTagToken && kind != html.SelfClosingTagToken && kind != html.EndTagToken {
 			continue
 		}
-		tok := z.Token()
+		token := tokenizer.Token()
 		id := ""
-		for _, a := range tok.Attr {
-			if a.Key == "id" {
-				id = a.Val
+		for _, attr := range token.Attr {
+			if attr.Key == "id" {
+				id = attr.Val
 			}
 		}
-		if tok.Data == "form" {
-			active = kind == html.StartTagToken && id == "frmLocalAIConfig"
+		if token.Data == "form" {
+			inConfigForm = kind == html.StartTagToken && id == "frmLocalAIConfig"
 		}
-		if active && tok.Data == "a" && id == "aConnectURL_localai" {
-			for _, a := range tok.Attr {
-				if a.Key == "href" {
-					links = append(links, a.Val)
+		if inConfigForm && token.Data == "a" && id == "aConnectURL_localai" {
+			for _, attr := range token.Attr {
+				if attr.Key == "href" {
+					links = append(links, attr.Val)
 				}
 			}
 		}
 	}
-	if len(links) == 0 || len(links) == 1 && links[0] == "" {
+
+	if len(links) == 0 || (len(links) == 1 && links[0] == "") {
 		return "", bz.Invalid("No LocalAI connection URL found. Check the LocalAI settings in My Bots.")
 	}
 	invalid := bz.Invalid("The LocalAI URL does not match the expected site, account or format.")
 	if len(links) != 1 {
 		return "", invalid
 	}
-	link, ok := strings.CutPrefix(strings.TrimPrefix(links[0], bz.Site), "/api/"+uid+"/")
+	link, ok := strings.CutPrefix(strings.TrimPrefix(links[0], bz.Site), "/api/"+accountID+"/")
 	part, end := strings.CutSuffix(strings.TrimSuffix(link, "/"), "/localai")
 	if !ok || !end || strings.ContainsAny(part, "/?#\\") || strings.IndexFunc(part, unicode.IsSpace) >= 0 {
 		return "", invalid
 	}
-	v, e := url.PathUnescape(part)
-	if e != nil {
+	key, err := url.PathUnescape(part)
+	if err != nil {
 		return "", invalid
 	}
-	return checkedKey(v)
+	return checkedKey(key)
 }
 
-func existsOrUnsafe(path string) bool { _, e := os.Lstat(path); return !errors.Is(e, os.ErrNotExist) }
+// An inaccessible file must not silently fall back to a different account or key.
+func existsOrUnsafe(path string) bool {
+	_, err := os.Lstat(path)
+	return !errors.Is(err, os.ErrNotExist)
+}
 
 func resolveLocalAI(c *bz.Client) (bz.Object, string, error) {
-	uid, e := targetAccount()
-	if e != nil {
-		return nil, "", e
+	accountID, err := targetAccount()
+	if err != nil {
+		return nil, "", err
 	}
-	_, cookie := os.LookupEnv("BOTZONE_COOKIE")
+	_, cookieSet := os.LookupEnv("BOTZONE_COOKIE")
 	_, external := os.LookupEnv(localKeyEnv)
 	var login any
 	var page string
-	if c.Cookie != "" || cookie || existsOrUnsafe(c.SessionFile()) {
-		page, uid, e = c.Listing(uid)
-		if e != nil {
-			return nil, "", e
+	// Validate an existing login against the requested account even when the
+	// environment supplies its own LocalAI key.
+	if c.Cookie != "" || cookieSet || existsOrUnsafe(c.SessionFile()) {
+		page, accountID, err = c.Listing(accountID)
+		if err != nil {
+			return nil, "", err
 		}
-		login = uid
-	} else if uid == "" || !external {
-		if e := c.Persistent(); e != nil {
-			return nil, "", e
+		login = accountID
+	} else if accountID == "" || !external {
+		if err := c.Persistent(); err != nil {
+			return nil, "", err
 		}
-		if uid == "" {
-			config, e := KeyStatus(c)
-			if e != nil {
-				return nil, "", e
+		if accountID == "" {
+			config, err := KeyStatus(c)
+			if err != nil {
+				return nil, "", err
 			}
 			ids := config["saved_accounts"].([]string)
 			if external || len(ids) != 1 {
 				return nil, "", bz.Invalid("Cannot determine the match account. Run botzone auth login or set BOTZONE_USER_ID.")
 			}
-			uid = ids[0]
+			accountID = ids[0]
 		}
 	}
+
 	source := "prompt"
 	switch {
 	case external:
 		source = "environment"
-	case existsOrUnsafe(keyPath(c, uid)):
+	case existsOrUnsafe(keyPath(c, accountID)):
 		source = "saved"
 	case login != nil:
 		source = "online"
 	}
-	return bz.Object{"account_id": uid, "login_account": login, "key_source": source}, page, nil
+	return bz.Object{"account_id": accountID, "login_account": login, "key_source": source}, page, nil
 }
 
+// CheckKey reports the account and key source without creating a match.
 func CheckKey(c *bz.Client) (bz.Object, error) {
-	info, page, e := resolveLocalAI(c)
-	if e != nil {
-		return nil, e
+	info, page, err := resolveLocalAI(c)
+	if err != nil {
+		return nil, err
 	}
 	if page != "" {
-		if _, e := onlineKey(info.String("account_id"), page); e != nil {
-			return nil, e
+		if _, err := onlineKey(info.String("account_id"), page); err != nil {
+			return nil, err
 		}
 	}
 	return info.With(bz.Object{"available": page != "", "authenticated": nil}), nil
 }
 
 func localCredential(c *bz.Client, info bz.Object, page string, prompt KeyPrompt) (string, error) {
-	uid := info.String("account_id")
-	if !bz.ValidID(uid) {
+	accountID := info.String("account_id")
+	if !bz.ValidID(accountID) {
 		return "", bz.Invalid("Invalid account.")
 	}
 	switch info["key_source"] {
 	case "environment":
 		return checkedKey(os.Getenv(localKeyEnv))
 	case "online":
-		return onlineKey(uid, page)
+		return onlineKey(accountID, page)
 	case "saved":
-		data, err := bz.ReadSecret(keyPath(c, uid))
-		owner, key, ok := strings.Cut(string(data), "\n")
-		v, e := checkedKey(key)
-		if err != nil || !ok || owner != uid || e != nil {
-			return "", bz.Invalid("Invalid saved LocalAI credentials. Check the file and run botzone localai key " + uid + ".")
+		data, readErr := bz.ReadSecret(keyPath(c, accountID))
+		owner, rawKey, ok := strings.Cut(string(data), "\n")
+		key, keyErr := checkedKey(rawKey)
+		if readErr != nil || !ok || owner != accountID || keyErr != nil {
+			return "", bz.Invalid("Invalid saved LocalAI credentials. Check the file and run botzone localai key " + accountID + ".")
 		}
-		return v, nil
+		return key, nil
 	}
-	v, e := prompt(uid, false)
-	if e != nil {
-		return "", e
+	key, err := prompt(accountID, false)
+	if err != nil {
+		return "", err
 	}
-	return checkedKey(v)
+	return checkedKey(key)
 }

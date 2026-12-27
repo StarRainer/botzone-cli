@@ -15,51 +15,73 @@ import (
 )
 
 func TestProtocol(t *testing.T) {
-	for _, tc := range [][3]string{{"Ataxx", "0 0 1 0", `{"x0":0,"y0":0,"x1":1,"y1":0}`}, {"Amazons", "2 7 3 6 2 7", `{"x0":2,"y0":7,"x1":3,"y1":6,"x2":2,"y2":7}`}} {
-		game, move, obj := tc[0], tc[1], tc[2]
-		s := newConversation(game, "simple")
-		first, e := s.receive(`{"request":`+obj+`}`, false)
-		if first != "1\n"+move+"\n\n\n" || e != nil {
-			t.Fatal(e, first)
+	for _, tc := range []struct{ game, simple, json string }{
+		{"Ataxx", "0 0 1 0", `{"x0":0,"y0":0,"x1":1,"y1":0}`},
+		{"Amazons", "2 7 3 6 2 7", `{"x0":2,"y0":7,"x1":3,"y1":6,"x2":2,"y2":7}`},
+	} {
+		game, move, obj := tc.game, tc.simple, tc.json
+		simpleBot := newConversation(game, "simple")
+		first, err := simpleBot.receive(`{"request":`+obj+`}`, false)
+		if first != "1\n"+move+"\n\n\n" || err != nil {
+			t.Fatal(err, first)
 		}
-		wire, e := s.reply([]string{move, "debug", "data", "extra"}, false)
+		wire, err := simpleBot.reply([]string{move, "debug", "data", "extra"}, false)
 		expected, _ := decode(obj)
-		if e != nil || wire != compact(expected) {
-			t.Fatal(wire, e)
+		if err != nil || wire != compact(expected) {
+			t.Fatal(wire, err)
 		}
-		second, e := s.receive(move, false)
-		if e != nil || second != "2\n"+move+"\n"+move+"\n"+move+"\ndata\nextra\n" {
-			t.Fatal(second, e)
+		second, err := simpleBot.receive(move, false)
+		if err != nil || second != "2\n"+move+"\n"+move+"\n"+move+"\ndata\nextra\n" {
+			t.Fatal(second, err)
 		}
-		j := newConversation(game, "json")
-		first, e = j.receive(move, false)
-		if e != nil || !strings.Contains(first, compact(expected)) {
-			t.Fatal(e, first)
+
+		jsonBot := newConversation(game, "json")
+		first, err = jsonBot.receive(move, false)
+		if err != nil || !strings.Contains(first, compact(expected)) {
+			t.Fatal(err, first)
 		}
-		wire, e = j.reply([]string{`{"response":` + obj + `,"debug":"no","data":[1]}`}, false)
-		if e != nil || wire != move {
-			t.Fatal(wire, e)
+		wire, err = jsonBot.reply([]string{`{"response":` + obj + `,"debug":"no","data":[1]}`}, false)
+		if err != nil || wire != move {
+			t.Fatal(wire, err)
 		}
-		second, e = j.receive(move, false)
-		if e != nil || !strings.Contains(second, `"data":[1]`) || strings.Contains(second, "debug") {
-			t.Fatal(second, e)
+		second, err = jsonBot.receive(move, false)
+		if err != nil || !strings.Contains(second, `"data":[1]`) || strings.Contains(second, "debug") {
+			t.Fatal(second, err)
 		}
-		for _, bad := range [][]string{nil, {"{}"}, {"{bad"}, {"{}", "{}"}, {`{"response":{"x0":1}}`}, {`{"response":"bad"}`}} {
-			if _, e := j.reply(bad, false); e == nil {
+		for _, bad := range [][]string{
+			nil, {"{}"}, {"{bad"}, {"{}", "{}"},
+			{`{"response":{"x0":1}}`}, {`{"response":"bad"}`},
+		} {
+			if _, err := jsonBot.reply(bad, false); err == nil {
 				t.Fatal(bad)
 			}
 		}
 	}
-	s := newConversation("Other", "simple")
+	simpleBot := newConversation("Other", "simple")
 	for _, bad := range []string{" ", "line\rb", strings.Repeat("a", 8193)} {
-		if _, e := s.reply([]string{bad}, false); e == nil {
+		if _, err := simpleBot.reply([]string{bad}, false); err == nil {
 			t.Fatal("bad output accepted")
 		}
 	}
-	j := newConversation("Other", "json")
-	input, e := j.receive(`["测试",1]`, true)
-	if e != nil || !json.Valid([]byte(input)) || !strings.Contains(input, `\u6d4b`) {
-		t.Fatal(input, e)
+	jsonBot := newConversation("Other", "json")
+	input, err := jsonBot.receive(`["测试",1]`, true)
+	if err != nil || !json.Valid([]byte(input)) || !strings.Contains(input, `\u6d4b`) {
+		t.Fatal(input, err)
+	}
+}
+
+func TestPersistentJSONTurn(t *testing.T) {
+	bot := newConversation("Other", "json")
+	if _, err := bot.receive(`{"turn":1}`, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bot.reply([]string{`{"response":"PASS","data":"state"}`}, true); err != nil {
+		t.Fatal(err)
+	}
+	// The running process already owns the history and the state it returned.
+	input, err := bot.receive(`{"turn":2}`, true)
+	if err != nil || input != `{"turn":2}`+"\n" {
+		t.Fatal(input, err)
 	}
 }
 
@@ -70,7 +92,8 @@ func TestMain(m *testing.M) {
 	if mode == "" {
 		os.Exit(m.Run())
 	}
-	if os.Getenv("BOTZONE_ENGINE_SENTINEL") != "" || os.Getenv("BOTZONE_COOKIE") != "" || os.Getenv("BOTZONE_LOCALAI_KEY") != "" {
+	if os.Getenv("BOTZONE_ENGINE_SENTINEL") != "" || os.Getenv("Botzone_Mixed_Case") != "" ||
+		os.Getenv("BOTZONE_COOKIE") != "" || os.Getenv("BOTZONE_LOCALAI_KEY") != "" {
 		os.Exit(1)
 	}
 	if mode == "worker" {
@@ -120,6 +143,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(0)
 }
+
 func TestNativeProcess(t *testing.T) {
 	path, err := os.Executable()
 	if err != nil {
@@ -131,10 +155,11 @@ func TestNativeProcess(t *testing.T) {
 	}
 	bad := filepath.Join(t.TempDir(), "bad.exe")
 	os.WriteFile(bad, []byte("not native"), 0700)
-	if _, e := Executable(bad); e == nil {
+	if _, err := Executable(bad); err == nil {
 		t.Fatal("invalid executable")
 	}
 	t.Setenv("BOTZONE_ENGINE_SENTINEL", "sentinel")
+	t.Setenv("Botzone_Mixed_Case", "sentinel")
 	for _, mode := range []string{"once", "persistent", "early", "json", "error", "bad", "size", "hang", "wrapper"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv(helperEnv, mode)
@@ -142,18 +167,18 @@ func TestNativeProcess(t *testing.T) {
 			if mode == "json" {
 				protocol = "json"
 			}
-			e := New(path, "Other", protocol)
-			defer e.Close()
+			bot := New(path, "Other", protocol)
+			defer bot.Close()
 			if mode == "hang" {
-				e.timeout = 250 * time.Millisecond
+				bot.timeout = 250 * time.Millisecond
 			}
 			ctx := context.Background()
 			request := "go"
 
-			out, err := e.Decide(ctx, request)
+			out, err := bot.Decide(ctx, request)
 			switch mode {
 			case "once":
-				if err != nil || out != "response" || e.Persistent() {
+				if err != nil || out != "response" || bot.Persistent() {
 					t.Fatal(out, err)
 				}
 			case "json":
@@ -161,22 +186,22 @@ func TestNativeProcess(t *testing.T) {
 					t.Fatal(out, err)
 				}
 			case "early", "persistent", "wrapper":
-				if err != nil || out != "first" || !e.Persistent() {
+				if err != nil || out != "first" || !bot.Persistent() {
 					t.Fatal(err, out)
 				}
 				if mode == "early" || mode == "wrapper" {
 					select {
-					case <-e.process.done:
+					case <-bot.process.done:
 					case <-time.After(5 * time.Second):
 						t.Fatal("wrapper still running")
 					}
 				}
 				if mode == "wrapper" {
-					checkWorkerCleanup(t, e)
+					checkWorkerCleanup(t, bot)
 					return
 				}
-				out, err = e.Decide(ctx, "next")
-				if mode == "early" && err == nil || mode == "persistent" && (err != nil || out != "second") {
+				out, err = bot.Decide(ctx, "next")
+				if (mode == "early" && err == nil) || (mode == "persistent" && (err != nil || out != "second")) {
 					t.Fatal(out, err)
 				}
 			default:
@@ -188,9 +213,9 @@ func TestNativeProcess(t *testing.T) {
 	}
 }
 
-func checkWorkerCleanup(t *testing.T, e *Engine) {
+func checkWorkerCleanup(t *testing.T, bot *Engine) {
 	t.Helper()
-	p := e.process
+	p := bot.process
 	if p.exit != nil {
 		t.Fatalf("wrapper failed: %v", p.exit)
 	}
@@ -198,7 +223,7 @@ func checkWorkerCleanup(t *testing.T, e *Engine) {
 	// worker holds a writer, so EOF confirms that group shutdown reached it.
 	defer p.out.Close()
 	p.out = nil
-	e.Close()
+	bot.Close()
 
 	done := make(chan error, 1)
 	go func() {
