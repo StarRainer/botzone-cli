@@ -13,7 +13,11 @@ import (
 )
 
 func ownedHTML() string {
-	return testsite.ListingHTML() + `<a class="botlistitem"><h4></h4></a><a class="botlistitem" data-botid="` + testsite.Bot + `" data-gameid="` + testsite.Game + `" data-opensrc="true" data-simpleio="true" data-enablekeeprunning="false" data-ext="rs"><h4>Demo</h4><p class="botdesc">test</p><p class="botversion"><span>1</span></p></a>`
+	return testsite.ListingHTML() +
+		`<a class="botlistitem"><h4></h4></a>` +
+		`<a class="botlistitem" data-botid="` + testsite.Bot + `" data-gameid="` + testsite.Game +
+		`" data-opensrc="true" data-simpleio="true" data-enablekeeprunning="false" data-ext="rs">` +
+		`<h4>Demo</h4><p class="botdesc">test</p><p class="botversion"><span>1</span></p></a>`
 }
 
 func TestBotVersions(t *testing.T) {
@@ -33,27 +37,27 @@ func TestBotVersions(t *testing.T) {
 		t.Fatalf("unexpected %s", r.URL.Path)
 		return nil, nil
 	})
-	bots, e := List(c, testsite.Account, "亚马逊棋", "Ｄemo")
-	if e != nil || len(bots["bots"].([]bz.Object)) != 1 {
-		t.Fatal(bots, e)
+	bots, err := List(c, testsite.Account, "亚马逊棋", "Ｄemo")
+	if err != nil || len(bots["bots"].([]bz.Object)) != 1 {
+		t.Fatal(bots, err)
 	}
-	latest, e := Info(c, testsite.Bot, "", false)
-	if e != nil || latest["version_id"] != testsite.Version || latest["version"] != 1 {
-		t.Fatal(latest, e)
+	latest, err := Info(c, testsite.Bot, "", false)
+	if err != nil || latest["version_id"] != testsite.Version || latest["version"] != 1 {
+		t.Fatal(latest, err)
 	}
 	for _, q := range []string{"1", "latest", testsite.Version} {
-		obj, e := Info(c, testsite.Bot, q, true)
-		if e != nil || len(Versions(obj)) != 1 || Versions(obj)[0]["version"] != 1 {
-			t.Fatal(obj, e)
+		obj, err := Info(c, testsite.Bot, q, true)
+		if err != nil || len(Versions(obj)) != 1 || Versions(obj)[0]["version"] != 1 {
+			t.Fatal(obj, err)
 		}
 	}
 	for _, v := range []string{testsite.Bot, testsite.Other, "invalid"} {
 		bz.AsObject(d.Map("bot").List("versions")[1])["_id"] = v
-		if _, e = Info(c, testsite.Bot, "", true); e == nil {
+		if _, err = Info(c, testsite.Bot, "", true); err == nil {
 			t.Fatal("bad version")
 		}
 	}
-	if _, e := Inventory(strings.ReplaceAll(ownedHTML(), testsite.Bot, "")); e == nil {
+	if _, err := Inventory(strings.ReplaceAll(ownedHTML(), testsite.Bot, "")); err == nil {
 		t.Fatal("bad listing")
 	}
 }
@@ -79,37 +83,37 @@ func TestSourceAndExport(t *testing.T) {
 		return nil, nil
 	})
 	dir := t.TempDir()
-	out, e := Source(c, testsite.Bot, "0", "latest", "", false)
-	if e != nil || out["diff"] != "--- v0\n+++ v1\n@@ -1 +1 @@\n-old\n+new" {
-		t.Fatal(out, e)
+	out, err := Source(c, testsite.Bot, "0", "latest", "", false)
+	if err != nil || out["diff"] != "--- v0\n+++ v1\n@@ -1 +1 @@\n-old\n+new" {
+		t.Fatal(out, err)
 	}
-	if _, e = Source(c, testsite.Bot, "latest", "", "", true); e == nil {
+	if _, err = Source(c, testsite.Bot, "latest", "", "", true); err == nil {
 		t.Fatal("private source to stdout")
 	}
 	path := filepath.Join(dir, "code")
-	out, e = Source(c, testsite.Bot, "latest", "", path, true)
-	if e != nil || out["code"] != nil || out["sha256"] != fileio.Digest([]byte("new\n")) {
-		t.Fatal(out, e)
+	out, err = Source(c, testsite.Bot, "latest", "", path, true)
+	if err != nil || out["code"] != nil || out["sha256"] != fileio.Digest([]byte("new\n")) {
+		t.Fatal(out, err)
 	}
-	if _, e = Source(c, testsite.Bot, "latest", "", path, true); e == nil {
+	if _, err = Source(c, testsite.Bot, "latest", "", path, true); err == nil {
 		t.Fatal("overwrote file")
 	}
-	out, e = Export(c, testsite.Bot, dir, []string{"0", "1", "latest"}, true)
-	if e != nil || len(out["files"].([]bz.Object)) != 2 {
-		t.Fatal(out, e)
+	out, err = Export(c, testsite.Bot, dir, []string{"0", "1", "latest"}, true)
+	if err != nil || len(out["files"].([]bz.Object)) != 2 {
+		t.Fatal(out, err)
 	}
-	if _, e = os.Stat(filepath.Join(dir, testsite.Bot, "v1.json")); e != nil {
-		t.Fatal(e)
+	if _, err = os.Stat(filepath.Join(dir, testsite.Bot, "v1.json")); err != nil {
+		t.Fatal(err)
 	}
-	if _, e = Export(c, testsite.Bot, dir, []string{"all"}, true); e == nil {
+	if _, err = Export(c, testsite.Bot, dir, []string{"all"}, true); err == nil {
 		t.Fatal("reused directory")
 	}
 	incorrect = true
-	if _, e = Source(c, testsite.Bot, "latest", "", "", false); e == nil {
+	if _, err = Source(c, testsite.Bot, "latest", "", "", false); err == nil {
 		t.Fatal("wrong download")
 	}
 	d.Map("bot").Map("user")["_id"] = testsite.Other
-	if _, e = DetailsForBot(c, testsite.Bot, true); e == nil {
+	if _, err = DetailsForBot(c, testsite.Bot, true); err == nil {
 		t.Fatal("wrong owner")
 	}
 }

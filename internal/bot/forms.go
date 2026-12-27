@@ -1,3 +1,4 @@
+// Package bot previews, submits and reconciles changes to a user's Bots.
 package bot
 
 import (
@@ -15,14 +16,30 @@ import (
 	opstate "github.com/StarRainer/botzone-cli/internal/state"
 )
 
+// Request carries the arguments for a Bot preview, submission or recovery.
+// A nil Description preserves the existing or default description.
 type Request struct {
-	Action, BotID, Game, Name, Language, Protocol, Source, OperationID, Field, Value string
-	Description                                                                      *string
-	Public, Persistent                                                               bool
+	Action      string
+	BotID       string
+	Game        string
+	Name        string
+	Language    string
+	Protocol    string
+	Source      string
+	OperationID string
+	Field       string
+	Value       string
+	Description *string
+	Public      bool
+	Persistent  bool
 	opstate.WriteOptions
 }
 
-var settingValues = map[string][2]string{"protocol": {"json", "simple"}, "visibility": {"private", "public"}, "persistent": {"off", "on"}}
+var settingValues = map[string][2]string{
+	"protocol":   {"json", "simple"},
+	"visibility": {"private", "public"},
+	"persistent": {"off", "on"},
+}
 
 func settingValue(field, text string) (any, error) {
 	if field == "description" {
@@ -49,12 +66,12 @@ func settingArgument(field string, settings bz.Object) string {
 	return settingValues[field][0]
 }
 
-func matching(bots []bz.Object, gid, name string) []string {
+func matching(bots []bz.Object, gameID, name string) []string {
 	matches := []string{}
 	fold := cases.Fold()
-	for _, v := range bots {
-		if v["game_id"] == gid && fold.String(v.String("name")) == fold.String(name) {
-			matches = append(matches, v.String("bot_id"))
+	for _, bot := range bots {
+		if bot["game_id"] == gameID && fold.String(bot.String("name")) == fold.String(name) {
+			matches = append(matches, bot.String("bot_id"))
 		}
 	}
 	return matches
@@ -66,19 +83,44 @@ type gameOption struct {
 }
 
 type controls struct {
-	fields, disabled, compilers, removable map[string]bool
-	toggles, edit                          map[string]bz.Attrs
-	games                                  map[string][]gameOption
-	hasGames, unclosed                     bool
-	listed                                 []string
+	fields             map[string]bool
+	disabled           map[string]bool
+	compilers          map[string]bool
+	removable          map[string]bool
+	toggles            map[string]bz.Attrs
+	edit               map[string]bz.Attrs
+	games              map[string][]gameOption
+	hasGames, unclosed bool
+	listed             []string
 }
 
-var required = []string{"id", "name", "game", "source", "code", "description", "extension", "simpleio", "enable_keep_running", "opensource"}
+var required = []string{
+	"id",
+	"name",
+	"game",
+	"source",
+	"code",
+	"description",
+	"extension",
+	"simpleio",
+	"enable_keep_running",
+	"opensource",
+}
 
 var compilerRE = regexp.MustCompile(`^[A-Za-z0-9_+-]{1,16}$`)
 
+// The page can contain both create and edit controls. Keep the forms separate
+// so a missing or disabled field cannot silently change a Bot's settings.
 func parseControls(src string) (controls, error) {
-	f := controls{fields: map[string]bool{}, disabled: map[string]bool{}, compilers: map[string]bool{}, removable: map[string]bool{}, toggles: map[string]bz.Attrs{}, edit: map[string]bz.Attrs{}, games: map[string][]gameOption{}}
+	f := controls{
+		fields:    map[string]bool{},
+		disabled:  map[string]bool{},
+		compilers: map[string]bool{},
+		removable: map[string]bool{},
+		toggles:   map[string]bz.Attrs{},
+		edit:      map[string]bz.Attrs{},
+		games:     map[string][]gameOption{},
+	}
 	type listItem struct {
 		ids     []string
 		buttons []bool
@@ -87,14 +129,14 @@ func parseControls(src string) (controls, error) {
 	var form, selected string
 	var option gameOption
 	var err error
-	bz.FormTokens(src, func(tag string, a bz.Attrs, text string) {
+	bz.FormTokens(src, func(tag string, attrs bz.Attrs, text string) {
 		if err != nil {
 			return
 		}
-		name := a["name"]
+		name := attrs["name"]
 		switch tag {
 		case "form":
-			form = a["id"]
+			form = attrs["id"]
 		case "/form":
 			form = ""
 			selected = ""
@@ -110,7 +152,7 @@ func parseControls(src string) (controls, error) {
 				}
 			}
 		case "a":
-			if id := a["data-botid"]; id != "" {
+			if id := attrs["data-botid"]; id != "" {
 				f.listed = append(f.listed, id)
 				if len(items) > 0 {
 					last := &items[len(items)-1]
@@ -119,10 +161,10 @@ func parseControls(src string) (controls, error) {
 			}
 			if len(items) > 0 && name == "btnRemoveBot" {
 				last := &items[len(items)-1]
-				last.buttons = append(last.buttons, !a.Has("disabled") && a["aria-disabled"] != "true" && !a.Class("disabled"))
+				last.buttons = append(last.buttons, !attrs.Has("disabled") && attrs["aria-disabled"] != "true" && !attrs.Class("disabled"))
 			}
 		}
-		if a["id"] == "games" {
+		if attrs["id"] == "games" {
 			f.hasGames = true
 		}
 		if form == "frmModifyBot" && (tag == "input" || tag == "textarea") && name != "" {
@@ -130,8 +172,8 @@ func parseControls(src string) (controls, error) {
 				err = bz.Invalid("Duplicate field on the edit form.")
 				return
 			}
-			a["tag"] = tag
-			f.edit[name] = a
+			attrs["tag"] = tag
+			f.edit[name] = attrs
 		}
 		if form != "frmCreateBot" {
 			return
@@ -143,8 +185,8 @@ func parseControls(src string) (controls, error) {
 					err = bz.Invalid("Unexpected checkbox controls on the creation form.")
 					return
 				}
-				f.toggles[name] = a
-			} else if slices.Contains(required, name) && a.Has("disabled") {
+				f.toggles[name] = attrs
+			} else if slices.Contains(required, name) && attrs.Has("disabled") {
 				f.disabled[name] = true
 			}
 		}
@@ -155,12 +197,15 @@ func parseControls(src string) (controls, error) {
 			selected = ""
 		case "option":
 			option = gameOption{}
-			if !a.Has("disabled") {
-				if selected == "game" && bz.ValidID(a["value"]) {
-					option = gameOption{a["value"], a["data-enable-simpleio"] == "true"}
+			if !attrs.Has("disabled") {
+				if selected == "game" && bz.ValidID(attrs["value"]) {
+					option = gameOption{
+						attrs["value"],
+						attrs["data-enable-simpleio"] == "true",
+					}
 				}
-				if selected == "extension" && compilerRE.MatchString(a["value"]) {
-					f.compilers[a["value"]] = true
+				if selected == "extension" && compilerRE.MatchString(attrs["value"]) {
+					f.compilers[attrs["value"]] = true
 				}
 			}
 		case "/option":
@@ -198,8 +243,14 @@ func (f controls) verifyList(bots []bz.Object) error {
 	return nil
 }
 
-func (f controls) verifyEdit(gid string, simple bool) error {
-	for _, k := range []string{"botid", "description", "simpleio", "opensource", "enable_keep_running"} {
+func (f controls) verifyEdit(gameID string, simple bool) error {
+	for _, k := range []string{
+		"botid",
+		"description",
+		"simpleio",
+		"opensource",
+		"enable_keep_running",
+	} {
 		a := f.edit[k]
 		if a == nil || k != "simpleio" && a.Has("disabled") {
 			return bz.Invalid("The edit form is incomplete or disabled.")
@@ -212,7 +263,7 @@ func (f controls) verifyEdit(gid string, simple bool) error {
 		var support []bool
 		for _, rows := range f.games {
 			for _, v := range rows {
-				if v.id == gid {
+				if v.id == gameID {
 					support = append(support, v.simple)
 				}
 			}
@@ -224,16 +275,16 @@ func (f controls) verifyEdit(gid string, simple bool) error {
 	return nil
 }
 
-func (f controls) checks(bots []bz.Object, q Request) bz.Object {
-	rows := f.games[cases.Fold().String(strings.TrimSpace(q.Game))]
-	name := strings.TrimSpace(q.Name)
-	var gid string
+func (f controls) checks(bots []bz.Object, request Request) bz.Object {
+	rows := f.games[cases.Fold().String(strings.TrimSpace(request.Game))]
+	name := strings.TrimSpace(request.Name)
+	var gameID string
 	var simple, available, language, protocol any
 	conflicts := []string{}
 	if len(rows) == 1 {
-		gid = rows[0].id
+		gameID = rows[0].id
 		simple = rows[0].simple
-		conflicts = matching(bots, gid, name)
+		conflicts = matching(bots, gameID, name)
 		available = len(conflicts) == 0
 	}
 	valid := true
@@ -243,31 +294,47 @@ func (f controls) checks(bots []bz.Object, q Request) bz.Object {
 		controls[v] = ok
 		valid = valid && ok
 	}
-	desc := q.Game
-	if q.Description != nil {
-		desc = *q.Description
+	desc := request.Game
+	if request.Description != nil {
+		desc = *request.Description
 	}
-	if q.Language != "" {
-		language = f.compilers[q.Language]
+	if request.Language != "" {
+		language = f.compilers[request.Language]
 	}
-	if q.Protocol != "" {
-		protocol = q.Protocol != "simple" || simple == true
+	if request.Protocol != "" {
+		protocol = request.Protocol != "simple" || simple == true
 	}
-	n := utf8.RuneCountInString(name)
-	d := utf8.RuneCountInString(strings.TrimSpace(desc))
-	checks := bz.Object{"form": f.complete() && len(f.disabled) == 0, "game": gid != "", "name_length": n >= 3 && n <= 18, "name_available": available, "description": d >= 1 && d <= 100, "switches": valid, "language": language, "protocol": protocol}
+	nameLength := utf8.RuneCountInString(name)
+	descriptionLength := utf8.RuneCountInString(strings.TrimSpace(desc))
+	checks := bz.Object{
+		"form":           f.complete() && len(f.disabled) == 0,
+		"game":           gameID != "",
+		"name_length":    nameLength >= 3 && nameLength <= 18,
+		"name_available": available,
+		"description":    descriptionLength >= 1 && descriptionLength <= 100,
+		"switches":       valid,
+		"language":       language,
+		"protocol":       protocol,
+	}
 	compilers := slices.Sorted(maps.Keys(f.compilers))
 	if compilers == nil {
 		compilers = []string{}
 	}
-	return bz.Object{"game_id": bz.OrNull(gid), "language_ids": compilers, "supports_simple_io": simple, "controls": controls, "conflicts": conflicts, "checks": checks}
+	return bz.Object{
+		"game_id":            bz.OrNull(gameID),
+		"language_ids":       compilers,
+		"supports_simple_io": simple,
+		"controls":           controls,
+		"conflicts":          conflicts,
+		"checks":             checks,
+	}
 }
 
 func editForm(plan bz.Object) (url.Values, error) {
 	settings := plan.Map("after")
-	fields, e := bz.SwitchFields(settings)
-	if e != nil {
-		return nil, e
+	fields, err := bz.SwitchFields(settings)
+	if err != nil {
+		return nil, err
 	}
 	fields.Set("botid", plan.String("bot_id"))
 	fields.Set("description", settings.String("description"))

@@ -10,16 +10,22 @@ import (
 	opstate "github.com/StarRainer/botzone-cli/internal/state"
 )
 
-func recoveryCommand(s bz.Object) []string {
-	p := s.Map("plan")
-	action := p.String("action")
+func recoveryCommand(state bz.Object) []string {
+	plan := state.Map("plan")
+	action := plan.String("action")
 	if action == "create" || action == "publish" {
-		return []string{"botzone", "bot", "repair", s.String("operation_id"), "--reconcile"}
+		return []string{
+			"botzone",
+			"bot",
+			"repair",
+			state.String("operation_id"),
+			"--reconcile",
+		}
 	}
-	cmd := []string{"botzone", "bot", action, p.String("bot_id")}
+	cmd := []string{"botzone", "bot", action, plan.String("bot_id")}
 	if action == "edit" {
-		field := p.String("field")
-		value := settingArgument(field, p.Map("after"))
+		field := plan.String("field")
+		value := settingArgument(field, plan.Map("after"))
 		if strings.HasPrefix(value, "-") {
 			return append(cmd, "--reconcile", field, "--", value)
 		}
@@ -28,131 +34,159 @@ func recoveryCommand(s bz.Object) []string {
 	return append(cmd, "--reconcile")
 }
 
-func Pending(c *bz.Client) (bz.Object, error) {
-	_, uid, e := c.Listing("")
-	if e != nil {
-		return nil, e
+// Pending lists unresolved Bot and ladder operations for the signed-in account.
+func Pending(client *bz.Client) (bz.Object, error) {
+	_, accountID, err := client.Listing("")
+	if err != nil {
+		return nil, err
 	}
-	dir, e := c.AccountDirectory("bot", uid)
-	if e != nil {
-		return nil, e
+	dir, err := client.AccountDirectory("bot", accountID)
+	if err != nil {
+		return nil, err
 	}
-	lock, e := opstate.Exclusive(dir)
-	if e != nil {
-		return nil, e
+	lock, err := opstate.Exclusive(dir)
+	if err != nil {
+		return nil, err
 	}
 	defer lock.Close()
-	records, e := ops.PendingBots(dir, uid)
-	if e != nil {
-		return nil, e
+	records, err := ops.PendingBots(dir, accountID)
+	if err != nil {
+		return nil, err
 	}
 	operations := []bz.Object{}
-	for _, r := range records {
-		s := r.State
-		p := s.Map("plan")
-		row := bz.Subset(p, "action", "bot_id", "game_id", "game", "name")
+	for _, record := range records {
+		state := record.State
+		plan := state.Map("plan")
+		row := bz.Subset(plan, "action", "bot_id", "game_id", "game", "name")
 		if row["bot_id"] == nil {
-			row["bot_id"] = s["observed_id"]
+			row["bot_id"] = state["observed_id"]
 			if row["bot_id"] == nil {
-				row["bot_id"] = s["response_id"]
+				row["bot_id"] = state["response_id"]
 			}
 		}
-		row.With(bz.Subset(s, "operation_id", "differences", "previous_differences", "repairable", "repair_status", "version_id", "source_verified", "settings_verified", "error_code", "phase", "status"))
+		row.With(bz.Subset(state, "operation_id", "differences", "previous_differences",
+			"repairable", "repair_status", "version_id", "source_verified",
+			"settings_verified", "error_code", "phase", "status"))
 		if row["status"] == nil {
 			row["status"] = "pending"
 		}
-		row["next_command"] = recoveryCommand(s)
-		if code, _ := receiptConflict(s); code != "" {
-			row.With(bz.Object{"status": "conflict", "error_code": code, "repairable": false})
+		row["next_command"] = recoveryCommand(state)
+		if code, _ := receiptConflict(state); code != "" {
+			row.With(bz.Object{
+				"status":     "conflict",
+				"error_code": code,
+				"repairable": false,
+			})
 		} else if row["repairable"] == true {
-			row["next_command"] = []string{"botzone", "bot", "repair", s.String("operation_id")}
+			row["next_command"] = []string{"botzone", "bot", "repair", state.String("operation_id")}
 		}
 		operations = append(operations, row)
 	}
-	ladder, e := c.AccountDirectory("ladder", uid)
-	if e != nil {
-		return nil, e
+	ladder, err := client.AccountDirectory("ladder", accountID)
+	if err != nil {
+		return nil, err
 	}
-	pending, e := ops.Unresolved(ladder, uid)
-	if e != nil {
-		return nil, e
+	pending, err := ops.Unresolved(ladder, accountID)
+	if err != nil {
+		return nil, err
 	}
 	if pending != nil {
 		status := "pending"
 		if bz.Truth(pending.Record["conflict"]) {
 			status = "conflict"
 		}
-		operations = append(operations, bz.Object{"action": pending.Action, "bot_id": pending.BotID, "status": status, "next_command": pending.Next()})
+		operations = append(operations, bz.Object{
+			"action":       pending.Action,
+			"bot_id":       pending.BotID,
+			"status":       status,
+			"next_command": pending.Next(),
+		})
 	}
-	return bz.Object{"action": "pending", "account_id": uid, "operations": operations}, nil
+	return bz.Object{
+		"action":     "pending",
+		"account_id": accountID,
+		"operations": operations,
+	}, nil
 }
 
 type botTarget struct {
-	uid, dir, path, html string
-	state                bz.Object
+	accountID, dir, path, html string
+	state                      bz.Object
 }
 
-func withBot(c *bz.Client, q Request, fn func(botTarget) (bz.Object, error)) (bz.Object, error) {
-	x := botTarget{uid: q.Apply}
-	var e error
-	if x.uid == "" {
-		x.html, x.uid, e = c.Listing("")
-		if e != nil {
-			return nil, e
+// Hold the account lock while identifying the target and handling its record.
+// Before creation there is no Bot ID, so the game and name identify the record.
+func withBot(client *bz.Client, request Request, run func(botTarget) (bz.Object, error)) (bz.Object, error) {
+	target := botTarget{accountID: request.Apply}
+	var err error
+	if target.accountID == "" {
+		target.html, target.accountID, err = client.Listing("")
+		if err != nil {
+			return nil, err
 		}
 	}
-	x.dir, e = c.AccountDirectory("bot", x.uid)
-	if e != nil {
-		return nil, e
+	target.dir, err = client.AccountDirectory("bot", target.accountID)
+	if err != nil {
+		return nil, err
 	}
-	lock, e := opstate.Exclusive(x.dir)
-	if e != nil {
-		return nil, e
+	lock, err := opstate.Exclusive(target.dir)
+	if err != nil {
+		return nil, err
 	}
 	defer lock.Close()
-	if q.Apply != "" {
-		x.html, _, e = c.Listing(x.uid)
-		if e != nil {
-			return nil, e
+	if request.Apply != "" {
+		target.html, _, err = client.Listing(target.accountID)
+		if err != nil {
+			return nil, err
 		}
 	}
-	if q.Action == "repair" {
-		records, e := ops.PendingBots(x.dir, x.uid)
-		if e != nil {
-			return nil, e
+	if request.Action == "repair" {
+		records, err := ops.PendingBots(target.dir, target.accountID)
+		if err != nil {
+			return nil, err
 		}
-		for _, r := range records {
-			if r.State["operation_id"] == q.OperationID {
-				if x.state != nil {
+		for _, record := range records {
+			if record.State["operation_id"] == request.OperationID {
+				if target.state != nil {
 					return nil, opstate.InvalidPending()
 				}
-				x.path = r.Path
-				x.state = r.State
+				target.path = record.Path
+				target.state = record.State
 			}
 		}
-		if x.state == nil || !slices.Contains([]string{"create", "publish"}, x.state.Map("plan").String("action")) {
+		if target.state == nil ||
+			!slices.Contains([]string{"create", "publish"}, target.state.Map("plan").String("action")) {
 			return nil, bz.Invalid("No matching submission found for the current account. Check botzone bot pending.")
 		}
 	} else {
-		k := q.BotID
-		if q.Action == "create" {
-			k = opstate.CreationKey(q.Game, q.Name)
-		} else if !bz.ValidID(k) {
+		recordKey := request.BotID
+		if request.Action == "create" {
+			recordKey = opstate.CreationKey(request.Game, request.Name)
+		} else if !bz.ValidID(recordKey) {
 			return nil, bz.Invalid("A full Bot ID is required.")
 		}
-		x.path = filepath.Join(x.dir, k+".json")
-		x.state, e = ops.LoadBot(x.path, x.uid)
-		if e != nil {
-			return nil, e
+		target.path = filepath.Join(target.dir, recordKey+".json")
+		target.state, err = ops.LoadBot(target.path, target.accountID)
+		if err != nil {
+			return nil, err
 		}
-		if x.state != nil {
-			p := x.state.Map("plan")
-			if !q.Reconcile || p["action"] != q.Action || p["bot_id"] != bz.OrNull(q.BotID) {
-				return nil, bz.Uncertain("This target has a pending operation. Verify it with the original command and --reconcile. Do not repeat it.", bz.Object{"error_code": "PENDING_OPERATION", "phase": "preflight", "next_command": recoveryCommand(x.state)})
+		if target.state != nil {
+			plan := target.state.Map("plan")
+			if !request.Reconcile ||
+				plan["action"] != request.Action ||
+				plan["bot_id"] != bz.OrNull(request.BotID) {
+				return nil, bz.Uncertain(
+					"This target has a pending operation. Verify it with the original command and --reconcile. Do not repeat it.",
+					bz.Object{
+						"error_code":   "PENDING_OPERATION",
+						"phase":        "preflight",
+						"next_command": recoveryCommand(target.state),
+					},
+				)
 			}
-		} else if q.Reconcile {
+		} else if request.Reconcile {
 			return nil, bz.Invalid("No pending operation for this account and target. Check the original environment, account and target.")
 		}
 	}
-	return fn(x)
+	return run(target)
 }

@@ -18,81 +18,108 @@ import (
 )
 
 func readSource(path string) ([]byte, error) {
-	st, e := os.Lstat(path)
-	if e != nil || !st.Mode().IsRegular() {
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
 		return nil, bz.Invalid("Provide one prepared source file. Directories and links are not accepted.")
 	}
-	data, e := fileio.ReadLocal(path, 4<<20)
-	if e != nil {
-		return nil, e
+	data, err := fileio.ReadLocal(path, 4<<20)
+	if err != nil {
+		return nil, err
 	}
-	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 || strings.TrimSpace(strings.TrimPrefix(string(data), "\ufeff")) == "" {
+	if !utf8.Valid(data) ||
+		bytes.IndexByte(data, 0) >= 0 ||
+		strings.TrimSpace(strings.TrimPrefix(string(data), "\ufeff")) == "" {
 		return nil, bz.Invalid("The source is empty, contains binary data or exceeds 4 MiB.")
 	}
 	return data, nil
 }
 
-var checkOrder = []string{"form", "game", "name_length", "name_available", "description", "switches", "language", "protocol", "account", "no_pending", "source"}
+var checkOrder = []string{
+	"form",
+	"game",
+	"name_length",
+	"name_available",
+	"description",
+	"switches",
+	"language",
+	"protocol",
+	"account",
+	"no_pending",
+	"source",
+}
 
-func Check(c *bz.Client, q Request) (bz.Object, error) {
-	if (q.Language != "" || q.Protocol != "") && q.Source == "" {
+// Check unresolved operations for each Bot with the requested name.
+// The caller holds the account lock.
+func checkPending(client *bz.Client, folder, accountID, gameID, name string, conflicts []string) error {
+	if err := ops.EnsureAvailable(folder, accountID, "", gameID, name, ""); err != nil {
+		return err
+	}
+	for _, botID := range conflicts {
+		if err := ops.EnsureAvailable(folder, accountID, botID, gameID, name, ""); err != nil {
+			return err
+		}
+		if err := ops.CheckLadder(client, accountID, botID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Check reports creation blockers without reserving a preview. A missing
+// source file argument allows callers to discover supported compilers first.
+func Check(client *bz.Client, request Request) (bz.Object, error) {
+	if (request.Language != "" || request.Protocol != "") && request.Source == "" {
 		return nil, bz.Invalid("For a full check, provide the language, protocol and source file together.")
 	}
-	src, uid, e := c.Listing("")
-	if e != nil {
-		return nil, e
+	html, accountID, err := client.Listing("")
+	if err != nil {
+		return nil, err
 	}
-	f, e := parseControls(src)
-	if e != nil {
-		return nil, e
+	form, err := parseControls(html)
+	if err != nil {
+		return nil, err
 	}
-	bots, e := query.Inventory(src)
-	if e != nil {
-		return nil, e
+	bots, err := query.Inventory(html)
+	if err != nil {
+		return nil, err
 	}
-	result := f.checks(bots, q)
+	result := form.checks(bots, request)
 	checks := result.Map("checks")
 	checks["account"] = true
-	if e = ops.CheckLadder(c, uid, ""); e != nil {
-		return nil, e
+	if err = ops.CheckLadder(client, accountID, ""); err != nil {
+		return nil, err
 	}
-	folder, e := c.AccountDirectory("bot", uid)
-	if e != nil {
-		return nil, e
+	folder, err := client.AccountDirectory("bot", accountID)
+	if err != nil {
+		return nil, err
 	}
-	gid, name := result.String("game_id"), strings.TrimSpace(q.Name)
+	gameID, name := result.String("game_id"), strings.TrimSpace(request.Name)
 	checks["no_pending"] = nil
 	conflicts := result["conflicts"].([]string)
-	if gid != "" {
-		lock, e := opstate.Exclusive(folder)
-		if e != nil {
-			return nil, e
+	if gameID != "" {
+		// A lock failure prevents the check itself. Only a completed lookup
+		// can classify a pending operation as a creation blocker.
+		lock, err := opstate.Exclusive(folder)
+		if err != nil {
+			return nil, err
 		}
-		e = ops.EnsureAvailable(folder, uid, "", gid, name, "")
-		for _, id := range conflicts {
-			if e == nil {
-				e = ops.EnsureAvailable(folder, uid, id, gid, name, "")
-			}
-			if e == nil {
-				e = ops.CheckLadder(c, uid, id)
-			}
-		}
+		err = checkPending(client, folder, accountID, gameID, name, conflicts)
 		lock.Close()
-		if e != nil && bz.ErrorCode(e) == "" {
-			return nil, e
+		if err != nil && bz.ErrorCode(err) == "" {
+			return nil, err
 		}
-		checks["no_pending"] = e == nil
+		checks["no_pending"] = err == nil
 	}
 	checks["source"] = nil
-	if q.Source != "" {
-		source, e := readSource(q.Source)
-		checks["source"] = e == nil
-		if e == nil {
+	if request.Source != "" {
+		source, err := readSource(request.Source)
+		checks["source"] = err == nil
+		if err == nil {
 			result.With(fileio.Metadata(source))
 		}
 	}
 	blockers := []string{}
-	complete := q.Source != ""
+	complete := request.Source != ""
 	for _, k := range checkOrder {
 		if checks[k] == false {
 			blockers = append(blockers, k)
@@ -101,15 +128,32 @@ func Check(c *bz.Client, q Request) (bz.Object, error) {
 			complete = false
 		}
 	}
-	return result.With(bz.Object{"action": "check", "account_id": uid, "game": strings.TrimSpace(q.Game), "name": name, "dry_run": true, "language": bz.OrNull(q.Language), "protocol": bz.OrNull(q.Protocol), "persistent": q.Persistent, "open_source": q.Public, "blockers": blockers, "complete": complete, "ready_to_create": complete && len(blockers) == 0, "only_name_conflict": complete && slices.Equal(blockers, []string{"name_available"}) && len(conflicts) == 1, "ready_to_submit": false}), nil
+	return result.With(bz.Object{
+		"action":             "check",
+		"account_id":         accountID,
+		"game":               strings.TrimSpace(request.Game),
+		"name":               name,
+		"dry_run":            true,
+		"language":           bz.OrNull(request.Language),
+		"protocol":           bz.OrNull(request.Protocol),
+		"persistent":         request.Persistent,
+		"open_source":        request.Public,
+		"blockers":           blockers,
+		"complete":           complete,
+		"ready_to_create":    complete && len(blockers) == 0,
+		"only_name_conflict": complete && slices.Equal(blockers, []string{"name_available"}) && len(conflicts) == 1,
+		"ready_to_submit":    false,
+	}), nil
 }
 
 var fileExtension = regexp.MustCompile(`^\.[A-Za-z0-9_-]{1,16}$`)
 
-func releasePlan(c *bz.Client, x botTarget, q Request, data []byte) (bz.Object, error) {
-	form, e := parseControls(x.html)
-	if e != nil {
-		return nil, e
+// New Bots use the selected form options. A new version inherits its Bot's
+// settings, so bind the preview to the current version and visibility.
+func releasePlan(client *bz.Client, target botTarget, request Request, data []byte) (bz.Object, error) {
+	form, err := parseControls(target.html)
+	if err != nil {
+		return nil, err
 	}
 	if !form.complete() {
 		return nil, bz.Invalid("Could not recognize the Bot submission form.")
@@ -119,13 +163,13 @@ func releasePlan(c *bz.Client, x botTarget, q Request, data []byte) (bz.Object, 
 			return nil, bz.Invalid("The source, target or description field is disabled. Submission stopped.")
 		}
 	}
-	bots, e := query.Inventory(x.html)
-	if e != nil {
-		return nil, e
+	bots, err := query.Inventory(target.html)
+	if err != nil {
+		return nil, err
 	}
 	var plan bz.Object
-	if q.Action == "create" {
-		report := form.checks(bots, q)
+	if request.Action == "create" {
+		report := form.checks(bots, request)
 		reasons := []string{}
 		checks := report.Map("checks")
 		for _, k := range checkOrder {
@@ -136,186 +180,256 @@ func releasePlan(c *bz.Client, x botTarget, q Request, data []byte) (bz.Object, 
 		if len(reasons) > 0 {
 			return nil, bz.Invalid("Creation checks failed (" + strings.Join(reasons, ", ") + "). Run botzone bot check for details.")
 		}
-		game := strings.TrimSpace(q.Game)
-		plan = bz.Object{"bot_id": nil, "game": game, "game_id": report["game_id"], "name": strings.TrimSpace(q.Name), "language": q.Language, "simple_io": q.Protocol == "simple", "persistent": q.Persistent, "open_source": q.Public, "base_version_id": nil, "expected_version": 0, "description": game}
+		game := strings.TrimSpace(request.Game)
+		plan = bz.Object{
+			"bot_id":           nil,
+			"game":             game,
+			"game_id":          report["game_id"],
+			"name":             strings.TrimSpace(request.Name),
+			"language":         request.Language,
+			"simple_io":        request.Protocol == "simple",
+			"persistent":       request.Persistent,
+			"open_source":      request.Public,
+			"base_version_id":  nil,
+			"expected_version": 0,
+			"description":      game,
+		}
 	} else {
-		if _, e := query.SingleBot(bots, q.BotID); e != nil {
-			return nil, e
+		if _, err := query.SingleBot(bots, request.BotID); err != nil {
+			return nil, err
 		}
-		live, e := query.Public(c, q.BotID, false)
-		if e != nil {
-			return nil, e
+		live, err := query.Public(client, request.BotID, false)
+		if err != nil {
+			return nil, err
 		}
-		if e = query.CheckListing(bots, live); e != nil {
-			return nil, e
+		if err = query.CheckListing(bots, live); err != nil {
+			return nil, err
 		}
-		if live["author_id"] != x.uid || live["disabled"] != false || !slices.Equal(matching(bots, live.String("game_id"), live.String("name")), []string{q.BotID}) {
+		if live["author_id"] != target.accountID ||
+			live["disabled"] != false ||
+			!slices.Equal(matching(bots, live.String("game_id"), live.String("name")), []string{request.BotID}) {
 			return nil, bz.Invalid("The remote owner, game, name or version status does not match.")
 		}
-		if q.Public && live["open_source"] != true {
+		if request.Public && live["open_source"] != true {
 			return nil, bz.Invalid("Publishing a new version cannot make private source code public.")
 		}
 		plan = settings(live).With(bz.Subset(live, "bot_id", "game", "game_id", "name"))
-		plan.With(bz.Object{"language": live["latest_extension"], "base_version_id": live["version_id"], "base_description": live["description"], "expected_version": live.Int("version") + 1})
+		plan.With(bz.Object{
+			"language":         live["latest_extension"],
+			"base_version_id":  live["version_id"],
+			"base_description": live["description"],
+			"expected_version": live.Int("version") + 1,
+		})
 	}
 	if !form.compilers[plan.String("language")] {
 		return nil, bz.Invalid("Could not identify the Botzone compiler ID.")
 	}
-	if q.Description != nil {
-		plan["description"] = strings.TrimSpace(*q.Description)
+	if request.Description != nil {
+		plan["description"] = strings.TrimSpace(*request.Description)
 	}
 	if plan.String("description") == "" || utf8.RuneCountInString(plan.String("description")) > 100 {
 		return nil, bz.Invalid("Use --description with 1 to 100 characters.")
 	}
 	filename := "submission"
-	if ext := filepath.Ext(q.Source); fileExtension.MatchString(ext) && ext != filepath.Base(q.Source) {
+	if ext := filepath.Ext(request.Source); fileExtension.MatchString(ext) && ext != filepath.Base(request.Source) {
 		filename += ext
 	}
-	return plan.With(fileio.Metadata(data)).With(bz.Object{"action": q.Action, "account_id": x.uid, "filename": filename}), nil
+	return plan.With(fileio.Metadata(data)).With(bz.Object{
+		"action":     request.Action,
+		"account_id": target.accountID,
+		"filename":   filename,
+	}), nil
 }
 
-func submission(p bz.Object, data []byte) ([]byte, string, error) {
-	fields := url.Values{"id": {p.String("bot_id")}, "description": {p.String("description")}, "code": {""}}
-	if p["bot_id"] == nil {
-		fields.Set("name", p.String("name"))
-		fields.Set("game", p.String("game_id"))
-		fields.Set("extension", p.String("language"))
-		values, e := bz.SwitchFields(p)
-		if e != nil {
-			return nil, "", e
+func submission(plan bz.Object, data []byte) ([]byte, string, error) {
+	fields := url.Values{
+		"id":          {plan.String("bot_id")},
+		"description": {plan.String("description")},
+		"code":        {""},
+	}
+	if plan["bot_id"] == nil {
+		fields.Set("name", plan.String("name"))
+		fields.Set("game", plan.String("game_id"))
+		fields.Set("extension", plan.String("language"))
+		values, err := bz.SwitchFields(plan)
+		if err != nil {
+			return nil, "", err
 		}
 		for k, v := range values {
 			fields[k] = v
 		}
 	}
-	return bz.FileForm(fields, "source", p.String("filename"), data, "")
+	return bz.FileForm(fields, "source", plan.String("filename"), data, "")
 }
 
-func reconcileBot(c *bz.Client, x botTarget, q Request) (bz.Object, error) {
-	p := x.state.Map("plan")
-	if q.Action == "create" && (q.Language != p["language"] || (q.Protocol == "simple") != p["simple_io"] || q.Persistent != p["persistent"] || q.Public != p["open_source"]) {
+func reconcileBot(client *bz.Client, target botTarget, request Request) (bz.Object, error) {
+	plan := target.state.Map("plan")
+	if request.Action == "create" &&
+		(request.Language != plan["language"] ||
+			(request.Protocol == "simple") != plan["simple_io"] ||
+			request.Persistent != plan["persistent"] ||
+			request.Public != plan["open_source"]) {
 		return nil, bz.Invalid("Use the original creation arguments or look up the operation ID with botzone bot pending.")
 	}
-	if q.Action != "repair" {
-		if q.Description != nil && strings.TrimSpace(*q.Description) != p["description"] {
+	if request.Action != "repair" {
+		if request.Description != nil && strings.TrimSpace(*request.Description) != plan["description"] {
 			return nil, bz.Invalid("Check the original submission arguments.")
 		}
-		folders, e := os.ReadDir(filepath.Dir(x.dir))
-		if e != nil {
-			return nil, e
+		folders, err := os.ReadDir(filepath.Dir(target.dir))
+		if err != nil {
+			return nil, err
 		}
 		for _, dir := range folders {
-			if !dir.IsDir() || dir.Name() == x.uid {
+			if !dir.IsDir() ||
+				dir.Name() == target.accountID {
 				continue
 			}
-			if _, e := os.Lstat(filepath.Join(filepath.Dir(x.dir), dir.Name(), filepath.Base(x.path))); e == nil || !os.IsNotExist(e) {
+			otherRecord := filepath.Join(filepath.Dir(target.dir), dir.Name(), filepath.Base(target.path))
+			if _, err := os.Lstat(otherRecord); err == nil || !os.IsNotExist(err) {
 				return nil, bz.Invalid("Multiple accounts may have the same target. Use botzone bot pending and verify by operation ID.")
 			}
 		}
 	}
-	out, e := confirmRelease(c, x)
-	if e != nil {
-		return nil, e
+	out, err := confirmRelease(client, target)
+	if err != nil {
+		return nil, err
 	}
 	return out.With(bz.Object{"reconciled": true}), nil
 }
 
-func Release(c *bz.Client, q Request) (bz.Object, error) {
+// Release handles creation, publishing and settings repair. Reconciliation
+// uses the saved submission record and never uploads the source again.
+func Release(client *bz.Client, request Request) (bz.Object, error) {
 	var data []byte
-	var e error
-	if !q.Reconcile && q.Action != "repair" {
-		data, e = readSource(q.Source)
-		if e != nil {
-			return nil, e
+	var err error
+	if !request.Reconcile && request.Action != "repair" {
+		data, err = readSource(request.Source)
+		if err != nil {
+			return nil, err
 		}
 	}
-	return withBot(c, q, func(x botTarget) (bz.Object, error) {
-		if q.Reconcile {
-			return reconcileBot(c, x, q)
+	return withBot(client, request, func(target botTarget) (bz.Object, error) {
+		if request.Reconcile {
+			return reconcileBot(client, target, request)
 		}
-		if q.Action == "repair" {
-			return repair(c, x, q)
+		if request.Action == "repair" {
+			return repair(client, target, request)
 		}
 		var desc, lang, protocol, persistent any
-		if q.Description != nil {
-			desc = *q.Description
+		if request.Description != nil {
+			desc = *request.Description
 		}
-		if q.Action == "create" {
-			lang = q.Language
-			protocol = q.Protocol
-			persistent = q.Persistent
+		if request.Action == "create" {
+			lang = request.Language
+			protocol = request.Protocol
+			persistent = request.Persistent
 		}
-		slot, e := opstate.NewPreview(x.path, x.uid, q.Action, opstate.LocalPath(q.Source), desc, q.Public, lang, protocol, persistent)
-		if e != nil {
-			return nil, e
+		slot, err := opstate.NewPreview(
+			target.path,
+			target.accountID,
+			request.Action,
+			opstate.LocalPath(request.Source),
+			desc,
+			request.Public,
+			lang,
+			protocol,
+			persistent,
+		)
+		if err != nil {
+			return nil, err
 		}
-		if q.Apply == "" {
-			if e = slot.Begin(false); e != nil {
-				return nil, e
+		if request.Apply == "" {
+			if err = slot.Begin(false); err != nil {
+				return nil, err
 			}
 		}
-		plan, e := releasePlan(c, x, q, data)
-		if e != nil {
-			return nil, e
+		plan, err := releasePlan(client, target, request, data)
+		if err != nil {
+			return nil, err
 		}
-		if e = ops.CheckTarget(c, x.dir, plan, "", ""); e != nil {
-			return nil, e
+		if err = ops.CheckTarget(client, target.dir, plan, "", ""); err != nil {
+			return nil, err
 		}
-		if plan["open_source"] == true && !q.Public {
+		if plan["open_source"] == true && !request.Public {
 			warning := "This Bot's source is public. Obtain separate approval for public release, then preview again with --public."
-			if q.Apply != "" {
+			if request.Apply != "" {
 				return nil, bz.Invalid(warning)
 			}
-			return plan.With(bz.Object{"dry_run": true, "status": "preview", "ready_to_submit": false, "warning": warning}), nil
+			return plan.With(bz.Object{
+				"dry_run":         true,
+				"status":          "preview",
+				"ready_to_submit": false,
+				"warning":         warning,
+			}), nil
 		}
-		if q.Apply == "" {
-			if e = slot.Save(plan, nil); e != nil {
-				return nil, e
+		if request.Apply == "" {
+			if err = slot.Save(plan, nil); err != nil {
+				return nil, err
 			}
-			return plan.With(bz.Object{"dry_run": true, "status": "preview", "ready_to_submit": true}), nil
+			return plan.With(bz.Object{
+				"dry_run":         true,
+				"status":          "preview",
+				"ready_to_submit": true,
+			}), nil
 		}
-		previous, e := slot.Take("")
-		if e != nil {
-			return nil, e
+		previous, err := slot.Take("")
+		if err != nil {
+			return nil, err
 		}
 		if !previous.Equal(plan) {
 			return nil, bz.Invalid("The source, target or settings have changed. Preview again.")
 		}
-		body, kind, e := submission(plan, data)
-		if e != nil {
-			return nil, e
-		}
-		if e = opstate.Invalidate(x.path); e != nil {
-			return nil, e
-		}
-		x.state, e = opstate.SavePending(x.path, plan, bz.Object{"operation_id": "release-" + opstate.RandomKey(12), "status": "pending", "phase": "submit"})
-		if e != nil {
-			return nil, e
-		}
-		r, e := c.Exchange(bz.Request{Path: "/mybots/create", Private: true, Data: body, ContentType: kind})
-		var reply bz.Object
-		if e == nil {
-			reply, e = bz.FormResult(r.Body)
-		}
-		if bz.ErrorCode(e) == "REJECTED" {
-			if err := bz.RemoveFile(x.path); err != nil {
-				return nil, err
-			}
-			return nil, e
-		}
-		if e == nil {
-			x.state["acknowledged"] = true
-			x.state.With(ops.Receipt(reply, plan))
-			e = opstate.Persist(x.path, x.state)
-		}
-		if e != nil {
-			return nil, x.uncertain(e, "submit")
-		}
-		x.html = ""
-		result, e := confirmRelease(c, x)
-		if e != nil {
-			return nil, e
-		}
-		return result.With(bz.Object{"has_warnings": bz.Truth(reply["warnings"])}), nil
+		return submitRelease(client, target, plan, data)
 	})
+}
+
+// Persist the operation before sending any bytes. If the response is lost,
+// recovery can verify the original submission without making another one.
+func submitRelease(client *bz.Client, target botTarget, plan bz.Object, data []byte) (bz.Object, error) {
+	body, kind, err := submission(plan, data)
+	if err != nil {
+		return nil, err
+	}
+	if err = opstate.Invalidate(target.path); err != nil {
+		return nil, err
+	}
+	target.state, err = opstate.SavePending(target.path, plan, bz.Object{
+		"operation_id": "release-" + opstate.RandomKey(12),
+		"status":       "pending",
+		"phase":        "submit",
+	})
+	if err != nil {
+		return nil, err
+	}
+	response, err := client.Exchange(bz.Request{
+		Path:        "/mybots/create",
+		Private:     true,
+		Data:        body,
+		ContentType: kind,
+	})
+	var reply bz.Object
+	if err == nil {
+		reply, err = bz.FormResult(response.Body)
+	}
+	if bz.ErrorCode(err) == "REJECTED" {
+		if err := bz.RemoveFile(target.path); err != nil {
+			return nil, err
+		}
+		return nil, err
+	}
+	if err == nil {
+		target.state["acknowledged"] = true
+		target.state.With(ops.Receipt(reply, plan))
+		err = opstate.Persist(target.path, target.state)
+	}
+	if err != nil {
+		return nil, target.uncertain(err, "submit")
+	}
+	// Force verification to fetch a fresh listing after the write.
+	target.html = ""
+	result, err := confirmRelease(client, target)
+	if err != nil {
+		return nil, err
+	}
+	return result.With(bz.Object{"has_warnings": bz.Truth(reply["warnings"])}), nil
 }

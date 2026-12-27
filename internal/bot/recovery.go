@@ -10,332 +10,441 @@ import (
 	opstate "github.com/StarRainer/botzone-cli/internal/state"
 )
 
-func (x botTarget) facts() bz.Object {
-	p := x.state.Map("plan")
-	out := bz.Subset(x.state, "operation_id", "version_id", "created", "source_verified", "settings_verified", "differences", "previous_differences", "repairable", "repair_status", "acknowledged")
-	out.With(bz.Subset(p, "action", "account_id", "bot_id"))
-	if x.state["observed_id"] != nil {
-		out["bot_id"] = x.state["observed_id"]
+func (target botTarget) facts() bz.Object {
+	plan := target.state.Map("plan")
+	out := bz.Subset(target.state, "operation_id", "version_id", "created",
+		"source_verified", "settings_verified", "differences", "previous_differences",
+		"repairable", "repair_status", "acknowledged")
+	out.With(bz.Subset(plan, "action", "account_id", "bot_id"))
+	if target.state["observed_id"] != nil {
+		out["bot_id"] = target.state["observed_id"]
 	} else if out["bot_id"] == nil {
-		out["bot_id"] = x.state["response_id"]
+		out["bot_id"] = target.state["response_id"]
 	}
 	return out
 }
 
-func (x botTarget) record(status, code, phase string, repairable bool) error {
-	x.state.With(bz.Object{"status": status, "error_code": code, "phase": phase, "repairable": repairable})
-	return opstate.Persist(x.path, x.state)
+func (target botTarget) record(status, code, phase string, repairable bool) error {
+	target.state.With(bz.Object{
+		"status":     status,
+		"error_code": code,
+		"phase":      phase,
+		"repairable": repairable,
+	})
+	return opstate.Persist(target.path, target.state)
 }
 
-func (x botTarget) uncertain(cause error, phase string) error {
+func (target botTarget) uncertain(cause error, phase string) error {
 	details := bz.ErrorInfo(cause)
 	code := details.String("error_code")
-	if e := opstate.Invalidate(x.path); e != nil {
-		return e
+	if err := opstate.Invalidate(target.path); err != nil {
+		return err
 	}
-	if e := x.record("pending", code, phase, false); e != nil {
-		return e
+	if err := target.record("pending", code, phase, false); err != nil {
+		return err
 	}
 	message := "The submission is unconfirmed. Check it with --reconcile. Do not resubmit."
 	if code == "RATE_LIMITED" {
 		message = "Botzone is rate limiting requests. Pause and verify later with --reconcile. Do not resubmit."
 	}
-	return bz.Uncertain(message, details, bz.Object{"phase": phase, "next_command": recoveryCommand(x.state)}, x.facts())
+	return bz.Uncertain(message, details, bz.Object{
+		"phase":        phase,
+		"next_command": recoveryCommand(target.state),
+	}, target.facts())
 }
 
-func (x botTarget) stop(code, msg, status string, repairable bool) error {
+func (target botTarget) stop(code, msg, status string, repairable bool) error {
 	if !repairable {
-		if e := opstate.Invalidate(x.path); e != nil {
-			return e
+		if err := opstate.Invalidate(target.path); err != nil {
+			return err
 		}
 	}
-	if e := x.record(status, code, "verify", repairable); e != nil {
-		return e
+	if err := target.record(status, code, "verify", repairable); err != nil {
+		return err
 	}
-	next := recoveryCommand(x.state)
+	next := recoveryCommand(target.state)
 	if repairable {
-		next = []string{"botzone", "bot", "repair", x.state.String("operation_id")}
+		next = []string{
+			"botzone",
+			"bot",
+			"repair",
+			target.state.String("operation_id"),
+		}
 	}
-	return bz.Uncertain(strings.TrimRight(msg, ".")+". Check the original submission record. Do not resubmit.", bz.Object{"error_code": code, "phase": "verify", "status": status, "next_command": next}, x.facts())
+	return bz.Uncertain(strings.TrimRight(msg, ".")+". Check the original submission record. Do not resubmit.", bz.Object{
+		"error_code":   code,
+		"phase":        "verify",
+		"status":       status,
+		"next_command": next,
+	}, target.facts())
 }
 
 func checkVisibility(row bz.Object, private bool) error {
 	if private && row["open_source"] == true {
-		return bz.Uncertain("The plan requires private source, but the list or details show public access. Verify visibility immediately.", bz.Object{"error_code": "VISIBILITY_CONFLICT", "status": "conflict", "bot_id": row["bot_id"], "settings_verified": false, "differences": bz.Object{"open_source": bz.Object{"expected": false, "actual": true}}})
+		return bz.Uncertain(
+			"The plan requires private source, but the list or details show public access. Verify visibility immediately.",
+			bz.Object{
+				"error_code":        "VISIBILITY_CONFLICT",
+				"status":            "conflict",
+				"bot_id":            row["bot_id"],
+				"settings_verified": false,
+				"differences":       bz.Object{"open_source": bz.Object{"expected": false, "actual": true}},
+			},
+		)
 	}
 	return nil
 }
 
-func observe(c *bz.Client, x botTarget) (bz.Object, error) {
-	state := x.state
-	p := state.Map("plan")
+// A successful response alone cannot identify the new version. Compare the
+// listing, version history and downloaded source digest with the saved plan.
+func observe(client *bz.Client, target botTarget) (bz.Object, error) {
+	state := target.state
+	plan := state.Map("plan")
 	if code, msg := receiptConflict(state); code != "" {
-		return nil, x.stop(code, msg, "conflict", false)
+		return nil, target.stop(code, msg, "conflict", false)
 	}
-	if x.html == "" {
-		src, _, e := c.Listing(x.uid)
-		if e != nil {
-			return nil, e
+	if target.html == "" {
+		src, _, err := client.Listing(target.accountID)
+		if err != nil {
+			return nil, err
 		}
-		x.html = src
+		target.html = src
 	}
-	bots, e := query.Inventory(x.html)
-	if e != nil {
-		return nil, e
+	bots, err := query.Inventory(target.html)
+	if err != nil {
+		return nil, err
 	}
-	matches := matching(bots, p.String("game_id"), p.String("name"))
+	matches := matching(bots, plan.String("game_id"), plan.String("name"))
 	if len(matches) == 0 {
-		return nil, x.stop("WRITE_UNKNOWN", "The target does not yet appear in your Bot list", "pending", false)
+		return nil, target.stop("WRITE_UNKNOWN", "The target does not yet appear in your Bot list", "pending", false)
 	}
 	id := matches[0]
-	for _, v := range []any{p["bot_id"], state["response_id"], state["observed_id"]} {
+	for _, v := range []any{plan["bot_id"], state["response_id"], state["observed_id"]} {
 		if len(matches) != 1 || v != nil && v != id {
-			return nil, x.stop("TARGET_CONFLICT", "Could not identify a unique submission target", "conflict", false)
+			return nil, target.stop("TARGET_CONFLICT", "Could not identify a unique submission target", "conflict", false)
 		}
 	}
-	row, e := query.SingleBot(bots, id)
-	if e != nil {
-		return nil, e
+	row, err := query.SingleBot(bots, id)
+	if err != nil {
+		return nil, err
 	}
-	if e = checkVisibility(row, p["open_source"] == false); e != nil {
-		return nil, e
+	if err = checkVisibility(row, plan["open_source"] == false); err != nil {
+		return nil, err
 	}
-	live, e := query.Public(c, id, true)
-	if e != nil {
-		return nil, e
+	live, err := query.Public(client, id, true)
+	if err != nil {
+		return nil, err
 	}
-	if live["author_id"] != x.uid || live["bot_id"] != id {
-		return nil, x.stop("TARGET_CONFLICT", "The Bot or its owner does not match", "conflict", false)
+	if live["author_id"] != target.accountID || live["bot_id"] != id {
+		return nil, target.stop("TARGET_CONFLICT", "The Bot or its owner does not match", "conflict", false)
 	}
-	if e = checkVisibility(live, p["open_source"] == false); e != nil {
-		return nil, e
+	if err = checkVisibility(live, plan["open_source"] == false); err != nil {
+		return nil, err
 	}
-	if live["name"] != p["name"] || live["game_id"] != p["game_id"] || live.Int("version") != p.Int("expected_version") || live["latest_extension"] != p["language"] {
-		return nil, x.stop("TARGET_CONFLICT", "The account, game, name, language or version does not match", "conflict", false)
+	if live["name"] != plan["name"] ||
+		live["game_id"] != plan["game_id"] ||
+		live.Int("version") != plan.Int("expected_version") ||
+		live["latest_extension"] != plan["language"] {
+		return nil, target.stop("TARGET_CONFLICT", "The account, game, name, language or version does not match", "conflict", false)
 	}
 	history := live["history"].([][]any)
-	base, version := p["base_version_id"], live["version_id"]
-	if base != nil && (len(history) < 2 || history[len(history)-2][0] != base) || version == base || state["version_id"] != nil && state["version_id"] != version {
-		return nil, x.stop("TARGET_CONFLICT", "The original or new version ID has changed", "conflict", false)
+	base, version := plan["base_version_id"], live["version_id"]
+	if base != nil && (len(history) < 2 || history[len(history)-2][0] != base) ||
+		version == base ||
+		state["version_id"] != nil && state["version_id"] != version {
+		return nil, target.stop("TARGET_CONFLICT", "The original or new version ID has changed", "conflict", false)
 	}
-	state.With(bz.Object{"observed_id": id, "version_id": version, "created": true})
-	if e = opstate.Persist(x.path, state); e != nil {
-		return nil, e
+	state.With(bz.Object{
+		"observed_id": id,
+		"version_id":  version,
+		"created":     true,
+	})
+	if err = opstate.Persist(target.path, state); err != nil {
+		return nil, err
 	}
-	diff := bz.Differences(settings(p), live)
+	diff := bz.Differences(settings(plan), live)
 	delete(state, "previous_differences")
-	state.With(bz.Object{"differences": diff, "settings_verified": len(diff) == 0})
-	for _, k := range []string{"version", "name", "description", "simple_io", "persistent", "open_source"} {
+	state.With(bz.Object{
+		"differences":       diff,
+		"settings_verified": len(diff) == 0,
+	})
+	for _, k := range []string{
+		"version",
+		"name",
+		"description",
+		"simple_io",
+		"persistent",
+		"open_source",
+	} {
 		if row[k] != live[k] {
 			state["settings_verified"] = false
-			return nil, x.stop("LISTING_MISMATCH", "The Bot list and details disagree. Could not verify the settings", "pending", false)
+			return nil, target.stop("LISTING_MISMATCH", "The Bot list and details disagree. Could not verify the settings", "pending", false)
 		}
 	}
-	if e = query.CheckListing(bots, live); e != nil {
-		return nil, e
+	if err = query.CheckListing(bots, live); err != nil {
+		return nil, err
 	}
-	_, evidence, e := query.DownloadSource(c, live, live, true)
-	if e != nil {
-		return nil, e
+	_, evidence, err := query.DownloadSource(client, live, live, true)
+	if err != nil {
+		return nil, err
 	}
-	state["source_verified"] = evidence["sha256"] == p["sha256"]
+	state["source_verified"] = evidence["sha256"] == plan["sha256"]
 	if state["source_verified"] != true {
-		return nil, x.stop("SOURCE_MISMATCH", "The remote source digest differs from the submitted digest", "conflict", false)
+		return nil, target.stop("SOURCE_MISMATCH", "The remote source digest differs from the submitted digest", "conflict", false)
 	}
 	return live, nil
 }
 
-func verifyRelease(c *bz.Client, x botTarget, repair bool) (bz.Object, error) {
-	state := x.state
+// Only a new, unranked Bot can have its protocol or process mode repaired.
+// Never replay a settings change whose delivery is still uncertain.
+func canRepairSettings(state, live, differences bz.Object) bool {
+	if state.Map("plan")["action"] != "create" ||
+		state["repair_status"] == "sending" ||
+		state["repair_status"] == "submitted" ||
+		live["disabled"] != false ||
+		live["ranked"] != false {
+		return false
+	}
+	for field := range differences {
+		if field != "simple_io" && field != "persistent" {
+			return false
+		}
+	}
+	return true
+}
+
+// Keep source verification separate from settings verification. A settings
+// mismatch may be repairable without uploading another version.
+func verifyRelease(client *bz.Client, target botTarget, repair bool) (bz.Object, error) {
+	state := target.state
 	previous := state.Map("differences")
 	if len(previous) > 0 {
 		state["previous_differences"] = previous
 	}
-	for _, k := range []string{"created", "source_verified", "settings_verified", "differences", "repairable"} {
+	for _, k := range []string{
+		"created",
+		"source_verified",
+		"settings_verified",
+		"differences",
+		"repairable",
+	} {
 		delete(state, k)
 	}
-	live, e := observe(c, x)
-	if e != nil {
+	live, err := observe(client, target)
+	if err != nil {
 		var p *bz.Problem
-		if errors.As(e, &p) {
+		if errors.As(err, &p) {
 			if p.Details["operation_id"] != nil {
-				return nil, e
+				return nil, err
 			}
-			if bz.ErrorCode(e) == "VISIBILITY_CONFLICT" {
+			if bz.ErrorCode(err) == "VISIBILITY_CONFLICT" {
 				delete(state, "previous_differences")
-				state.With(bz.Object{"observed_id": p.Details["bot_id"], "settings_verified": false, "differences": p.Details["differences"]})
-				return nil, x.stop("VISIBILITY_CONFLICT", p.Message, "conflict", false)
+				state.With(bz.Object{
+					"observed_id":       p.Details["bot_id"],
+					"settings_verified": false,
+					"differences":       p.Details["differences"],
+				})
+				return nil, target.stop("VISIBILITY_CONFLICT", p.Message, "conflict", false)
 			}
 		}
-		return nil, x.uncertain(e, "verify")
+		return nil, target.uncertain(err, "verify")
 	}
 	diff := state.Map("differences")
 	if len(diff) > 0 {
-		safe := state.Map("plan")["action"] == "create" && state["repair_status"] != "sending" && state["repair_status"] != "submitted" && live["disabled"] == false && live["ranked"] == false
-		for k := range diff {
-			if k != "simple_io" && k != "persistent" {
-				safe = false
-			}
-		}
+		repairable := canRepairSettings(state, live, diff)
 		if !previous.Equal(diff) {
-			if e = opstate.Invalidate(x.path); e != nil {
-				return nil, e
+			if err = opstate.Invalidate(target.path); err != nil {
+				return nil, err
 			}
 		}
-		if !repair || !safe {
-			return nil, x.stop("SETTINGS_MISMATCH", "The Bot and source are verified, but the runtime settings differ from the plan", "partial", safe)
+		if !repair || !repairable {
+			return nil, target.stop(
+				"SETTINGS_MISMATCH",
+				"The Bot and source are verified, but the runtime settings differ from the plan",
+				"partial",
+				repairable,
+			)
 		}
-		if e = x.record("partial", "SETTINGS_MISMATCH", "verify", true); e != nil {
-			return nil, e
+		if err = target.record("partial", "SETTINGS_MISMATCH", "verify", true); err != nil {
+			return nil, err
 		}
 	}
 	return live, nil
 }
 
-func (x botTarget) finish(live bz.Object) (bz.Object, error) {
-	p := x.state.Map("plan")
-	if x.state["repair_status"] == "sending" || x.state["repair_status"] == "submitted" {
-		x.state["repair_status"] = "verified"
+func (target botTarget) finish(live bz.Object) (bz.Object, error) {
+	p := target.state.Map("plan")
+	if target.state["repair_status"] == "sending" || target.state["repair_status"] == "submitted" {
+		target.state["repair_status"] = "verified"
 	}
-	r := x.facts().With(bz.Object{"status": "verified", "game_id": p["game_id"], "compilation": "unknown", "runtime": "unknown", "version": live["version"], "sha256": p["sha256"], "bytes": p["bytes"], "dry_run": false, "settings": switched(live), "verified_at": bz.Timestamp()})
-	if e := opstate.Invalidate(x.path); e != nil {
-		return nil, e
+	r := target.facts().With(bz.Object{
+		"status":      "verified",
+		"game_id":     p["game_id"],
+		"compilation": "unknown",
+		"runtime":     "unknown",
+		"version":     live["version"],
+		"sha256":      p["sha256"],
+		"bytes":       p["bytes"],
+		"dry_run":     false,
+		"settings":    switched(live),
+		"verified_at": bz.Timestamp(),
+	})
+	if err := opstate.Invalidate(target.path); err != nil {
+		return nil, err
 	}
-	if e := bz.RemoveFile(x.path); e != nil {
-		return nil, e
+	if err := bz.RemoveFile(target.path); err != nil {
+		return nil, err
 	}
 	return r, nil
 }
 
-func confirmRelease(c *bz.Client, x botTarget) (bz.Object, error) {
-	live, e := verifyRelease(c, x, false)
-	if e != nil {
-		return nil, e
+func confirmRelease(client *bz.Client, target botTarget) (bz.Object, error) {
+	live, err := verifyRelease(client, target, false)
+	if err != nil {
+		return nil, err
 	}
-	return x.finish(live)
+	return target.finish(live)
 }
 
-func repairPlan(c *bz.Client, x botTarget, live bz.Object) (bz.Object, error) {
-	p := x.state.Map("plan")
-	if e := ops.CheckTarget(c, x.dir, p, x.path, live.String("bot_id")); e != nil {
-		return nil, e
+func repairPlan(client *bz.Client, target botTarget, live bz.Object) (bz.Object, error) {
+	p := target.state.Map("plan")
+	if err := ops.CheckTarget(client, target.dir, p, target.path, live.String("bot_id")); err != nil {
+		return nil, err
 	}
-	f, e := parseControls(x.html)
-	if e != nil {
-		return nil, e
+	f, err := parseControls(target.html)
+	if err != nil {
+		return nil, err
 	}
-	if e = f.verifyEdit(p.String("game_id"), p["simple_io"] == true); e != nil {
-		return nil, e
+	if err = f.verifyEdit(p.String("game_id"), p["simple_io"] == true); err != nil {
+		return nil, err
 	}
 	before := settings(live)
 	after := before.Clone().With(bz.Subset(p, "simple_io", "persistent"))
-	return bz.Subset(live, "bot_id", "version_id", "name", "game", "game_id").With(bz.Object{"settings": before, "after": after, "confirmation_required": after["open_source"]}), nil
+	return bz.Subset(live, "bot_id", "version_id", "name", "game", "game_id").With(bz.Object{
+		"settings":              before,
+		"after":                 after,
+		"confirmation_required": after["open_source"],
+	}), nil
 }
 
-func repair(c *bz.Client, x botTarget, q Request) (bz.Object, error) {
-	state := x.state
-	slot, e := opstate.NewPreview(x.path, x.uid, "repair", q.OperationID)
-	if e != nil {
-		return nil, e
+func repair(client *bz.Client, target botTarget, request Request) (bz.Object, error) {
+	state := target.state
+	slot, err := opstate.NewPreview(target.path, target.accountID, "repair", request.OperationID)
+	if err != nil {
+		return nil, err
 	}
 	var old bz.Object
-	if q.Apply == "" {
-		e = slot.Begin(false)
+	if request.Apply == "" {
+		err = slot.Begin(false)
 	} else if state["repair_status"] != "sending" && state["repair_status"] != "submitted" {
-		old, e = slot.Take(q.Confirmation)
+		old, err = slot.Take(request.Confirmation)
 	}
-	if e != nil {
-		return nil, e
+	if err != nil {
+		return nil, err
 	}
 	state["repairable"] = false
-	if e = opstate.Persist(x.path, state); e != nil {
-		return nil, e
+	if err = opstate.Persist(target.path, state); err != nil {
+		return nil, err
 	}
 	finish := func(live bz.Object) (bz.Object, error) {
-		r, e := x.finish(live)
-		if e != nil {
-			return nil, e
+		r, err := target.finish(live)
+		if err != nil {
+			return nil, err
 		}
 		return r.With(bz.Object{"reconciled": true, "changed": false}), nil
 	}
-	live, e := verifyRelease(c, x, true)
-	if e != nil {
-		return nil, e
+	live, err := verifyRelease(client, target, true)
+	if err != nil {
+		return nil, err
 	}
 	if len(state.Map("differences")) == 0 {
 		return finish(live)
 	}
-	plan, e := repairPlan(c, x, live)
-	if e != nil {
-		return nil, e
+	plan, err := repairPlan(client, target, live)
+	if err != nil {
+		return nil, err
 	}
-	if q.Apply == "" {
+	if request.Apply == "" {
 		warning := "Restore the planned runtime settings for all versions."
 		if plan["confirmation_required"] == true {
-			plan.With(bz.Object{"confirmation": "public-" + opstate.RandomKey(8), "expires_at": opstate.UnixTime() + opstate.PreviewLifetime})
-			warning += " This keeps the source public and could expose it again. Obtain separate approval for public access."
+			plan.With(bz.Object{
+				"confirmation": "public-" + opstate.RandomKey(8),
+				"expires_at":   opstate.UnixTime() + opstate.PreviewLifetime,
+			})
+			warning += " This keeps the source public and could expose it again. " +
+				"Obtain separate approval for public access."
 		}
-		if e = slot.Save(plan, nil); e != nil {
-			return nil, e
+		if err = slot.Save(plan, nil); err != nil {
+			return nil, err
 		}
-		return x.facts().With(plan).With(bz.Object{"action": "repair", "dry_run": true, "status": "preview", "warning": warning}), nil
+		return target.facts().With(plan).With(bz.Object{
+			"action":  "repair",
+			"dry_run": true,
+			"status":  "preview",
+			"warning": warning,
+		}), nil
 	}
 	if old == nil || !opstate.Stable(old).Equal(plan) {
 		return nil, bz.Invalid("The remote differences have changed. Review them and preview again.")
 	}
 	if plan["confirmation_required"] == true {
-		x.html, _, e = c.Listing(x.uid)
-		if e != nil {
-			return nil, e
+		target.html, _, err = client.Listing(target.accountID)
+		if err != nil {
+			return nil, err
 		}
-		live, e = verifyRelease(c, x, true)
-		if e != nil {
-			return nil, e
+		live, err = verifyRelease(client, target, true)
+		if err != nil {
+			return nil, err
 		}
 		if len(state.Map("differences")) == 0 {
 			return finish(live)
 		}
-		current, e := repairPlan(c, x, live)
-		if e != nil {
-			return nil, e
+		current, err := repairPlan(client, target, live)
+		if err != nil {
+			return nil, err
 		}
 		expires, _ := old["expires_at"].(float64)
 		if !current.Equal(plan) || opstate.UnixTime() >= expires {
 			return nil, bz.Invalid("Approval to make the source public has expired. Preview and confirm again.")
 		}
 	}
-	if e = opstate.Invalidate(x.path); e != nil {
-		return nil, e
+	if err = opstate.Invalidate(target.path); err != nil {
+		return nil, err
 	}
-	state.With(bz.Object{"repair_status": "sending", "repairable": false, "status": "pending", "phase": "repair"})
-	if e = opstate.Persist(x.path, state); e != nil {
-		return nil, e
+	state.With(bz.Object{
+		"repair_status": "sending",
+		"repairable":    false,
+		"status":        "pending",
+		"phase":         "repair",
+	})
+	if err = opstate.Persist(target.path, state); err != nil {
+		return nil, err
 	}
-	fields, e := editForm(plan)
-	if e != nil {
-		return nil, e
+	fields, err := editForm(plan)
+	if err != nil {
+		return nil, err
 	}
-	reply, e := c.Submit("/mybots/modify", fields)
-	if bz.ErrorCode(e) == "REJECTED" {
+	reply, err := client.Submit("/mybots/modify", fields)
+	if bz.ErrorCode(err) == "REJECTED" {
 		state["repair_status"] = "rejected"
-		if err := opstate.Persist(x.path, state); err != nil {
+		if err := opstate.Persist(target.path, state); err != nil {
 			return nil, err
 		}
-		return nil, e
+		return nil, err
 	}
-	if e == nil {
-		target := state.Map("plan").Clone().With(bz.Subset(plan, "bot_id", "version_id"))
-		state.With(ops.Receipt(reply, target))
+	if err == nil {
+		receiptTarget := state.Map("plan").Clone().With(bz.Subset(plan, "bot_id", "version_id"))
+		state.With(ops.Receipt(reply, receiptTarget))
 		state["repair_status"] = "submitted"
-		e = opstate.Persist(x.path, state)
+		err = opstate.Persist(target.path, state)
 	}
-	if e != nil {
-		return nil, x.uncertain(e, "repair")
+	if err != nil {
+		return nil, target.uncertain(err, "repair")
 	}
-	x.html = ""
-	out, e := confirmRelease(c, x)
-	if e != nil {
-		return nil, e
+	target.html = ""
+	out, err := confirmRelease(client, target)
+	if err != nil {
+		return nil, err
 	}
 	return out.With(bz.Object{"repaired": true, "changed": true}), nil
 }
