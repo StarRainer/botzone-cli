@@ -4,6 +4,7 @@ import "github.com/spf13/cobra"
 
 func (a *app) bot() {
 	g := group(a.root, "bot", "Manage Bots, versions, settings and source files")
+	a.publish(g)
 	list := a.command(g, "list [ACCOUNT_ID]", "List your Bots or another account's public Bots", 0, 1, func(cmd *cobra.Command, args []string) (any, error) {
 		if len(args) > 0 {
 			if e := id(args[0]); e != nil {
