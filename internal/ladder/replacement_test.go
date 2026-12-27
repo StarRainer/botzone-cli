@@ -23,7 +23,11 @@ func TestOriginalSwitchCases(t *testing.T) {
 		t.Fatal(e)
 	}
 	for bits, want := range cases.Cases {
-		fields, e := bz.SwitchFields(bz.Object{"simple_io": bits[0] == '1', "persistent": bits[1] == '1', "open_source": bits[2] == '1'})
+		fields, e := bz.SwitchFields(bz.Object{
+			"simple_io":   bits[0] == '1',
+			"persistent":  bits[1] == '1',
+			"open_source": bits[2] == '1',
+		})
 		if e != nil || len(fields) != len(want) {
 			t.Fatal(bits, fields, e)
 		}
@@ -106,7 +110,8 @@ func TestPrivateReplacement(t *testing.T) {
 	}
 	repair.WriteOptions = opstate.WriteOptions{Reconcile: true}
 	receipt, e := botapi.Release(c, repair)
-	if e != nil || receipt["repair_status"] != "verified" || receipt["source_verified"] != true || receipt["settings_verified"] != true {
+	if e != nil || receipt["repair_status"] != "verified" ||
+		receipt["source_verified"] != true || receipt["settings_verified"] != true {
 		t.Fatal(receipt, e)
 	}
 	p, e := Membership(c, join)
@@ -131,7 +136,8 @@ func TestPrivateReplacement(t *testing.T) {
 		t.Fatal(final, e)
 	}
 	out, e = botapi.Pending(c)
-	if e != nil || len(out["operations"].([]bz.Object)) != 0 || !slices.Equal(s.Posts, []string{"/mybots/delete", "/mybots/create", "/mybots/modify", "/mybots/rankbot"}) {
+	expectedPosts := []string{"/mybots/delete", "/mybots/create", "/mybots/modify", "/mybots/rankbot"}
+	if e != nil || len(out["operations"].([]bz.Object)) != 0 || !slices.Equal(s.Posts, expectedPosts) {
 		t.Fatal(out, e, s.Posts)
 	}
 }
@@ -141,5 +147,8 @@ func newBot(t *testing.T) botapi.Request {
 	if e := os.WriteFile(path, []byte("fn main() {}\n"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	return botapi.Request{Action: "create", Game: "Amazons", Name: "Demo", Language: "rs", Protocol: "simple", Persistent: true, Source: path}
+	return botapi.Request{
+		Action: "create", Game: "Amazons", Name: "Demo",
+		Language: "rs", Protocol: "simple", Persistent: true, Source: path,
+	}
 }

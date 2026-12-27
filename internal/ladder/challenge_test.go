@@ -23,29 +23,70 @@ func rosterHTML() string {
 		return fmt.Sprintf(`<span class="pull-left">%s</span><span class="pull-right">%s</span>`, name, v)
 	}
 	row := func(id, uid, flags, attr string) string {
-		return fmt.Sprintf(`<tr class="%s"><td><input type="checkbox" name="%s" value="true" %s/><a class="smallusername" href="/account/%s">Alice</a><a class="botname">Demo <span class="version">0</span></a><a class="rank" href="/game/ranklist/%s/%s"></a></td><td>1000.00</td><td></td><td>0</td><td></td></tr>`, flags, id, attr, uid, testsite.Game, id)
+		return fmt.Sprintf(
+			`<tr class="%s"><td><input type="checkbox" name="%s" value="true" %s/>`+
+				`<a class="smallusername" href="/account/%s">Alice</a>`+
+				`<a class="botname">Demo <span class="version">0</span></a>`+
+				`<a class="rank" href="/game/ranklist/%s/%s"></a></td>`+
+				`<td>1000.00</td><td></td><td>0</td><td></td></tr>`,
+			flags, id, attr, uid, testsite.Game, id,
+		)
 	}
-	return `<form id="frmRankMatch">` + field("游戏", "Amazons") + field("Bot 名", "Demo") + field("Bot 最新版本", "0") + field("今日使用次数", "2 / 3") + field("已经选取的 Bot 数目", "1 / 2") + `<a data-submitform="#frmRankMatch">Go</a><table id="tabBots"><tr><th>Bot 名</th><th>排名分</th></tr>` + row(testsite.Bot, testsite.Account, "disabled selected", "checked ") + row(testsite.Other, opponentOwner, "", "") + `</table></form>`
+	return `<form id="frmRankMatch">` +
+		field("游戏", "Amazons") +
+		field("Bot 名", "Demo") +
+		field("Bot 最新版本", "0") +
+		field("今日使用次数", "2 / 3") +
+		field("已经选取的 Bot 数目", "1 / 2") +
+		`<a data-submitform="#frmRankMatch">Go</a><table id="tabBots"><tr><th>Bot 名</th><th>排名分</th></tr>` +
+		row(testsite.Bot, testsite.Account, "disabled selected", "checked ") +
+		row(testsite.Other, opponentOwner, "", "") +
+		`</table></form>`
 }
 
 func TestRoster(t *testing.T) {
-	me := bz.Object{"name": "Demo", "author_id": testsite.Account, "score": 1000, "version": 0, "game": "Amazons", "bot_id": testsite.Bot, "game_id": testsite.Game}
+	me := bz.Object{
+		"name":      "Demo",
+		"author_id": testsite.Account,
+		"score":     1000,
+		"version":   0,
+		"game":      "Amazons",
+		"bot_id":    testsite.Bot,
+		"game_id":   testsite.Game,
+	}
 	page := rosterHTML()
-	for _, p := range []string{page + page, page[:len(page)-9], strings.Replace(page, "checked", "", 1), strings.Replace(page, "1 / 2", "1 / 4", 1), strings.ReplaceAll(page, "1000.00", "NaN"), strings.ReplaceAll(page, testsite.Other, testsite.Bot), strings.Replace(page, "tabBots", "other", 1)} {
+	invalid := []string{
+		page + page,
+		page[:len(page)-9],
+		strings.Replace(page, "checked", "", 1),
+		strings.Replace(page, "1 / 2", "1 / 4", 1),
+		strings.ReplaceAll(page, "1000.00", "NaN"),
+		strings.ReplaceAll(page, testsite.Other, testsite.Bot),
+		strings.Replace(page, "tabBots", "other", 1),
+	}
+	for _, p := range invalid {
 		if _, e := parseRoster(p, me); e == nil {
 			t.Fatal(p)
 		}
 	}
-	for _, tc := range [][3]string{{"2 / 3", "3 / 3", "quota_exhausted"}, {"data-submitform", `class="disabled" data-submitform`, "unavailable"}, {opponentOwner, testsite.Account, "empty"}, {`<tr class="">`, `<tr class="disabled">`, "empty"}} {
-		r, e := parseRoster(strings.Replace(page, tc[0], tc[1], 1), me)
-		if e != nil || r["reason"] != tc[2] || len(r["candidates"].([]bz.Object)) != 0 {
+	for _, tc := range []struct{ before, after, reason string }{
+		{"2 / 3", "3 / 3", "quota_exhausted"},
+		{"data-submitform", `class="disabled" data-submitform`, "unavailable"},
+		{opponentOwner, testsite.Account, "empty"},
+		{`<tr class="">`, `<tr class="disabled">`, "empty"},
+	} {
+		r, e := parseRoster(strings.Replace(page, tc.before, tc.after, 1), me)
+		if e != nil || r["reason"] != tc.reason || len(r["candidates"].([]bz.Object)) != 0 {
 			t.Fatal(e, r)
 		}
 	}
 }
 
 func TestManualChallenge(t *testing.T) {
-	for _, scenario := range []string{"ok", "lost", "wrong-version", "rejected", "reconcile", "invalid-receipt", "changed", "other-choice", "quota", "timeout", "backoff", "lost-timeout"} {
+	for _, scenario := range []string{
+		"ok", "lost", "wrong-version", "rejected", "reconcile", "invalid-receipt",
+		"changed", "other-choice", "quota", "timeout", "backoff", "lost-timeout",
+	} {
 		run := func(t *testing.T) {
 			s, c := testsite.Bots(t)
 			s.Versions = []string{testsite.Version}
@@ -55,8 +96,15 @@ func TestManualChallenge(t *testing.T) {
 			op.Author = opponentOwner
 			op.Versions = []string{opponentVersion}
 			page := rosterHTML()
-			history := strings.NewReplacer("已完成", "回放", `class="version">1`, `class="version">0`, `<a class="username">Guest</a>`, `<a class="smallusername">Alice</a><a class="botname">Demo <span class="version">0</span></a><a href="/game/ranklist/`+testsite.Game+"/"+testsite.Other+`"></a>`).Replace(testsite.MatchHTML(testsite.Match))
-			replay := strings.Replace(testsite.ReplayHTML(testsite.Match), `{"name":"Guest"}`, `{"name":"[Alice]Demo","id":"`+opponentVersion+`"}`, 1)
+			history := strings.NewReplacer(
+				"已完成", "回放",
+				`class="version">1`, `class="version">0`,
+				`<a class="username">Guest</a>`,
+				`<a class="smallusername">Alice</a><a class="botname">Demo <span class="version">0</span></a>`+
+					`<a href="/game/ranklist/`+testsite.Game+"/"+testsite.Other+`"></a>`,
+			).Replace(testsite.MatchHTML(testsite.Match))
+			replay := strings.Replace(testsite.ReplayHTML(testsite.Match),
+				`{"name":"Guest"}`, `{"name":"[Alice]Demo","id":"`+opponentVersion+`"}`, 1)
 			timeout := scenario == "timeout" || scenario == "backoff" || scenario == "lost-timeout"
 			checkLater := scenario == "reconcile" || timeout
 			if timeout {
@@ -84,9 +132,15 @@ func TestManualChallenge(t *testing.T) {
 					}
 					return testsite.Response(200, testsite.Encode(bz.Object{"success": true, "matchid": testsite.Match})), nil
 				case strings.HasPrefix(p, "/game/ranklist/"):
-					return testsite.Response(200, rankRow(1, testsite.Bot, testsite.Account, testsite.Version, 0)+rankRow(2, testsite.Other, opponentOwner, op.Versions[0], 0)), nil
+					board := rankRow(1, testsite.Bot, testsite.Account, testsite.Version, 0) +
+						rankRow(2, testsite.Other, opponentOwner, op.Versions[0], 0)
+					return testsite.Response(200, board), nil
 				case p == "/mybots/detail/"+testsite.Other:
-					return testsite.Response(200, testsite.Encode(bz.Object{"success": true, "bot": op.Detail(), "table": ""})), nil
+					return testsite.Response(200, testsite.Encode(bz.Object{
+						"success": true,
+						"bot":     op.Detail(),
+						"table":   "",
+					})), nil
 				case p == "/mybots/detail/"+testsite.Bot && len(s.Posts) > 0:
 					if checkLater {
 						checks++
@@ -99,7 +153,11 @@ func TestManualChallenge(t *testing.T) {
 						}
 						return testsite.Response(429, ""), nil
 					}
-					return testsite.Response(200, testsite.Encode(bz.Object{"success": true, "bot": s.Detail(), "table": history})), nil
+					return testsite.Response(200, testsite.Encode(bz.Object{
+						"success": true,
+						"bot":     s.Detail(),
+						"table":   history,
+					})), nil
 				case p == "/match/"+testsite.Match:
 					return testsite.Response(200, replay), nil
 				}
@@ -136,7 +194,9 @@ func TestManualChallenge(t *testing.T) {
 				if scenario == "backoff" {
 					wantChecks = 2
 				}
-				if elapsed := time.Since(start); elapsed != time.Second || checks != wantChecks || status["status"] != "pending" || status["phase"] != "verify" || !bz.Same(status["next_command"], q.next()) {
+				if elapsed := time.Since(start); elapsed != time.Second || checks != wantChecks ||
+					status["status"] != "pending" || status["phase"] != "verify" ||
+					!bz.Same(status["next_command"], q.next()) {
 					t.Fatal(elapsed, checks, status)
 				}
 				if scenario != "lost-timeout" && status["match_id"] != testsite.Match {

@@ -1,3 +1,4 @@
+// Package ladder reads rankings and manages membership and manual challenges.
 package ladder
 
 import (
@@ -20,54 +21,54 @@ type Request struct {
 }
 
 type ladderTarget struct {
-	uid, html, dir, path string
-	original             bz.Object
-	slot                 *opstate.Preview
+	accountID, html, dir, path string
+	original                   bz.Object
+	slot                       *opstate.Preview
 }
 
-func historyRows(c *bz.Client, botID, uid string) ([]bz.Object, error) {
-	src, uid, e := c.Listing(uid)
-	if e != nil {
-		return nil, e
+func historyRows(c *bz.Client, botID, accountID string) ([]bz.Object, error) {
+	src, accountID, err := c.Listing(accountID)
+	if err != nil {
+		return nil, err
 	}
-	bots, e := query.Inventory(src)
-	if e != nil {
-		return nil, e
+	bots, err := query.Inventory(src)
+	if err != nil {
+		return nil, err
 	}
-	owned, e := query.SingleBot(bots, botID)
-	if e != nil {
-		return nil, e
+	owned, err := query.SingleBot(bots, botID)
+	if err != nil {
+		return nil, err
 	}
-	gid := owned.String("game_id")
-	b, e := c.Get("/mybots/detail/"+botID, true)
-	if e != nil {
-		return nil, e
+	gameID := owned.String("game_id")
+	body, err := c.Get("/mybots/detail/"+botID, true)
+	if err != nil {
+		return nil, err
 	}
-	doc, e := bz.ParseObject(b)
-	if e != nil {
-		return nil, e
+	response, err := bz.ParseObject(body)
+	if err != nil {
+		return nil, err
 	}
-	bot := doc.Map("bot")
-	table, ok := doc["table"].(string)
-	if !ok || doc["success"] != true || bot["_id"] != botID || bot.Map("user")["_id"] != uid {
+	bot := response.Map("bot")
+	table, ok := response["table"].(string)
+	if !ok || response["success"] != true || bot["_id"] != botID || bot.Map("user")["_id"] != accountID {
 		return nil, bz.Invalid("Could not load your ladder history. Check your login.")
 	}
-	if id, ok := bot.Map("game")["_id"]; ok && id != gid {
+	if id, ok := bot.Map("game")["_id"]; ok && id != gameID {
 		return nil, bz.Invalid("Your Bot list and match history show different games.")
 	}
-	rows, _, e := matchdata.MatchTable(table, true)
-	if e != nil {
-		return nil, e
+	rows, _, err := matchdata.MatchTable(table, true)
+	if err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(table) != "" && len(rows) == 0 {
 		return nil, bz.Invalid("Unexpected ladder history table format.")
 	}
-	for _, r := range rows {
-		if r["game_id"] != nil && r["game_id"] != gid {
+	for _, row := range rows {
+		if row["game_id"] != nil && row["game_id"] != gameID {
 			return nil, bz.Invalid("The ladder match is for a different game.")
 		}
-		for _, p := range matchdata.Players(r) {
-			if p["bot_id"] == botID && p["author_id"] != nil && p["author_id"] != uid {
+		for _, player := range matchdata.Players(row) {
+			if player["bot_id"] == botID && player["author_id"] != nil && player["author_id"] != accountID {
 				return nil, bz.Invalid("The account in the ladder match does not match yours.")
 			}
 		}
@@ -75,49 +76,57 @@ func historyRows(c *bz.Client, botID, uid string) ([]bz.Object, error) {
 	return rows, nil
 }
 
+// History returns recent ladder matches for one of the signed-in account's Bots.
 func History(c *bz.Client, botID string) (bz.Object, error) {
 	return history(c, botID, "")
 }
 
-func history(c *bz.Client, botID, uid string) (bz.Object, error) {
-	rows, e := historyRows(c, botID, uid)
-	if e != nil {
-		return nil, e
+func history(c *bz.Client, botID, accountID string) (bz.Object, error) {
+	rows, err := historyRows(c, botID, accountID)
+	if err != nil {
+		return nil, err
 	}
 	matches := []bz.Object{}
-	ids := []string{}
+	matchIDs := []string{}
 	seen := map[string]bz.Object{}
-	for _, r := range rows {
-		p := matchdata.Players(r)
+	for _, row := range rows {
+		players := matchdata.Players(row)
 		seats := []int{}
-		for i, v := range p {
-			if v["bot_id"] == botID {
+		for i, player := range players {
+			if player["bot_id"] == botID {
 				seats = append(seats, i)
 			}
 		}
-		if len(p) > 0 && len(seats) != 1 {
+		if len(players) > 0 && len(seats) != 1 {
 			return nil, bz.Invalid("Could not uniquely identify your Bot in the ladder match.")
 		}
-		r["seat"] = nil
-		r["result"] = nil
+		row["seat"] = nil
+		row["result"] = nil
 		if len(seats) == 1 {
-			r["seat"] = seats[0]
-			if r["status"] == "回放" {
-				r["result"] = matchdata.ResultFor(p, seats[0])
+			row["seat"] = seats[0]
+			if row["status"] == "回放" {
+				row["result"] = matchdata.ResultFor(players, seats[0])
 			}
 		}
-		mid := r.String("match_id")
-		if prior := seen[mid]; prior != nil {
-			if !prior.Equal(r) {
+		matchID := row.String("match_id")
+		if prior := seen[matchID]; prior != nil {
+			if !prior.Equal(row) {
 				return nil, bz.Invalid("Conflicting ladder records for the same match.")
 			}
 			continue
 		}
-		matches = append(matches, r)
-		ids = append(ids, mid)
-		seen[mid] = r
+		matches = append(matches, row)
+		matchIDs = append(matchIDs, matchID)
+		seen[matchID] = row
 	}
-	return bz.Object{"bot_id": botID, "source": bz.Site + "/mybots/detail/" + botID, "fetched_at": bz.Timestamp(), "scope": "recent", "match_ids": ids, "matches": matches}, nil
+	return bz.Object{
+		"bot_id":     botID,
+		"source":     bz.Site + "/mybots/detail/" + botID,
+		"fetched_at": bz.Timestamp(),
+		"scope":      "recent",
+		"match_ids":  matchIDs,
+		"matches":    matches,
+	}, nil
 }
 
 func ladderCompatible(a, b bz.Object) bool {
@@ -129,98 +138,104 @@ func ladderCompatible(a, b bz.Object) bool {
 	return a["opponent_id"] != b["opponent_id"] || a["opponent_version_id"] == b["opponent_version_id"]
 }
 
+// Keep both locks through verification so Bot changes cannot race a ladder write.
 func withLadder(c *bz.Client, q Request, fn func(ladderTarget) (bz.Object, error)) (bz.Object, error) {
-	if e := c.Persistent(); e != nil {
-		return nil, e
+	if err := c.Persistent(); err != nil {
+		return nil, err
 	}
-	x := ladderTarget{uid: q.Apply}
-	var e error
-	if x.uid == "" {
-		x.html, x.uid, e = c.Listing("")
-		if e != nil {
-			return nil, e
+	target := ladderTarget{accountID: q.Apply}
+	var err error
+	if target.accountID == "" {
+		target.html, target.accountID, err = c.Listing("")
+		if err != nil {
+			return nil, err
 		}
 	}
-	x.dir, e = c.AccountDirectory("ladder", x.uid)
-	if e != nil {
-		return nil, e
+	target.dir, err = c.AccountDirectory("ladder", target.accountID)
+	if err != nil {
+		return nil, err
 	}
-	lock, e := opstate.Exclusive(x.dir)
-	if e != nil {
-		return nil, e
+
+	lock, err := opstate.Exclusive(target.dir)
+	if err != nil {
+		return nil, err
 	}
 	defer lock.Close()
-	botDir, e := c.AccountDirectory("bot", x.uid)
-	if e != nil {
-		return nil, e
+	botDir, err := c.AccountDirectory("bot", target.accountID)
+	if err != nil {
+		return nil, err
 	}
-	botLock, e := opstate.Exclusive(botDir)
-	if e != nil {
-		return nil, e
+	botLock, err := opstate.Exclusive(botDir)
+	if err != nil {
+		return nil, err
 	}
 	defer botLock.Close()
+
 	if q.Apply != "" {
-		x.html, _, e = c.Listing(x.uid)
-		if e != nil {
-			return nil, e
+		target.html, _, err = c.Listing(target.accountID)
+		if err != nil {
+			return nil, err
 		}
 	}
+
 	if !q.Reconcile {
-		bots, e := query.Inventory(x.html)
-		if e != nil {
-			return nil, e
+		bots, err := query.Inventory(target.html)
+		if err != nil {
+			return nil, err
 		}
 		row, _ := query.SingleBot(bots, q.BotID)
-		if e = ops.EnsureAvailable(botDir, x.uid, q.BotID, row.String("game_id"), row.String("name"), ""); e != nil {
-			return nil, e
+		err = ops.EnsureAvailable(botDir, target.accountID, q.BotID, row.String("game_id"), row.String("name"), "")
+		if err != nil {
+			return nil, err
 		}
 	}
-	pending, e := ops.Unresolved(x.dir, x.uid)
-	if e != nil {
-		return nil, e
+
+	pending, err := ops.Unresolved(target.dir, target.accountID)
+	if err != nil {
+		return nil, err
 	}
-	x.path = filepath.Join(x.dir, q.BotID+".json")
+	target.path = filepath.Join(target.dir, q.BotID+".json")
 	if pending != nil {
 		if !q.Reconcile || q.Action != pending.Action || q.BotID != pending.BotID {
 			return nil, pending.Problem()
 		}
-		x.original = pending.Record
+		target.original = pending.Record
 	} else if q.Reconcile {
 		return nil, bz.Invalid("No pending operation for this account and Bot. Check the original machine, session and target.")
 	} else {
-		x.slot, e = opstate.NewPreview(x.path, x.uid, q.Action, bz.OrNull(q.Choice))
-		if e != nil {
-			return nil, e
+		target.slot, err = opstate.NewPreview(target.path, target.accountID, q.Action, bz.OrNull(q.Choice))
+		if err != nil {
+			return nil, err
 		}
 		if q.Apply != "" {
-			x.original, e = x.slot.Take("")
+			target.original, err = target.slot.Take("")
 		} else {
-			e = x.slot.Begin(true)
+			err = target.slot.Begin(true)
 		}
-		if e != nil {
-			return nil, e
+		if err != nil {
+			return nil, err
 		}
 	}
-	return fn(x)
+	return fn(target)
 }
 
-func membership(c *bz.Client, src, uid string, q Request) (bz.Object, bz.Object, error) {
-	bots, e := query.Inventory(src)
-	if e != nil {
-		return nil, nil, e
+func membership(c *bz.Client, src, accountID string, q Request) (bz.Object, bz.Object, error) {
+	bots, err := query.Inventory(src)
+	if err != nil {
+		return nil, nil, err
 	}
-	if _, e = query.SingleBot(bots, q.BotID); e != nil {
-		return nil, nil, e
+	if _, err = query.SingleBot(bots, q.BotID); err != nil {
+		return nil, nil, err
 	}
-	info, e := Status(c, q.BotID)
-	if e != nil {
-		return nil, nil, e
+	info, err := Status(c, q.BotID)
+	if err != nil {
+		return nil, nil, err
 	}
-	if info["author_id"] != uid || info["bot_id"] != q.BotID {
+	if info["author_id"] != accountID || info["bot_id"] != q.BotID {
 		return nil, nil, bz.Invalid("The owner or Bot does not match. Ladder status was not changed.")
 	}
-	if e = query.CheckListing(bots, info); e != nil {
-		return nil, nil, e
+	if err = query.CheckListing(bots, info); err != nil {
+		return nil, nil, err
 	}
 	if info["ranked"] == true && info["latest_on_ladder"] != true {
 		return nil, nil, bz.Invalid("The ranked version differs from the latest version. Check with status first.")
@@ -230,116 +245,145 @@ func membership(c *bz.Client, src, uid string, q Request) (bz.Object, bz.Object,
 			return nil, nil, bz.Invalid("Could not verify that this version is available.")
 		}
 		for _, other := range bots {
-			if other["game_id"] == info["game_id"] && other["bot_id"] != q.BotID {
-				live, e := query.Public(c, other.String("bot_id"), false)
-				if e != nil {
-					return nil, nil, e
-				}
-				if live["ranked"] == true {
-					return nil, nil, bz.Invalid("You already have another Bot on this game's ladder. Obtain permission before leaving.")
-				}
+			if other["game_id"] != info["game_id"] || other["bot_id"] == q.BotID {
+				continue
+			}
+			live, err := query.Public(c, other.String("bot_id"), false)
+			if err != nil {
+				return nil, nil, err
+			}
+			if live["ranked"] == true {
+				return nil, nil, bz.Invalid("You already have another Bot on this game's ladder. Obtain permission before leaving.")
 			}
 		}
 	}
-	plan := bz.Subset(info, "bot_id", "game_id", "game", "name", "version_id", "version", "ranked", "ranked_version_id", "simple_io", "persistent", "open_source")
-	plan.With(bz.Object{"action": q.Action, "account_id": uid})
+
+	// Rank and score can move between preview and apply. Bind the version and settings.
+	plan := bz.Subset(info,
+		"bot_id", "game_id", "game", "name", "version_id", "version",
+		"ranked", "ranked_version_id", "simple_io", "persistent", "open_source",
+	)
+	plan.With(bz.Object{"action": q.Action, "account_id": accountID})
 	return plan, plan.Clone().With(bz.Subset(info, "rank", "score", "latest_on_ladder")), nil
 }
 
-func confirmSwitch(c *bz.Client, x ladderTarget, q Request, plan bz.Object, path string) (bz.Object, error) {
+func confirmSwitch(c *bz.Client, target ladderTarget, q Request, plan bz.Object, path string) (bz.Object, error) {
 	if bz.Truth(plan["conflict"]) {
-		return nil, bz.Uncertain("The ladder receipt conflicts with the target. Verify manually. Do not resubmit.", bz.Object{"error_code": "TARGET_CONFLICT", "status": "conflict"})
+		return nil, bz.Uncertain("The ladder receipt conflicts with the target. Verify manually. Do not resubmit.",
+			bz.Object{"error_code": "TARGET_CONFLICT", "status": "conflict"})
 	}
-	now, out, e := membership(c, x.html, x.uid, q)
-	if e != nil {
-		return nil, e
+	now, out, err := membership(c, target.html, target.accountID, q)
+	if err != nil {
+		return nil, err
 	}
 	keys := []string{"account_id", "bot_id", "game_id", "version_id", "version", "simple_io", "persistent", "open_source"}
 	if now["ranked"] != (q.Action == "join") || !bz.Subset(now, keys...).Equal(bz.Subset(plan, keys...)) {
 		return nil, bz.Uncertain("Could not verify ladder status for the original version. The record was kept. Do not toggle again.")
 	}
-	if e = bz.RemoveFile(path); e != nil {
-		return nil, e
+	if err = bz.RemoveFile(path); err != nil {
+		return nil, err
 	}
 	return out.With(bz.Object{"dry_run": false, "changed": true, "reconciled": q.Reconcile}), nil
 }
 
+// Membership previews, applies or verifies a change in ladder participation.
 func Membership(c *bz.Client, q Request) (bz.Object, error) {
 	if q.AcceptScoreReset && q.Apply == "" {
 		return nil, bz.Invalid("Use --accept-score-reset only with --apply ACCOUNT_ID.")
 	}
-	return withLadder(c, q, func(x ladderTarget) (bz.Object, error) {
-		path := filepath.Join(x.dir, "switch.json")
+	return withLadder(c, q, func(target ladderTarget) (bz.Object, error) {
+		path := filepath.Join(target.dir, "switch.json")
 		if q.Reconcile {
-			return confirmSwitch(c, x, q, x.original, path)
+			return confirmSwitch(c, target, q, target.original, path)
 		}
-		plan, result, e := membership(c, x.html, x.uid, q)
-		if e != nil {
-			return nil, e
+		plan, result, err := membership(c, target.html, target.accountID, q)
+		if err != nil {
+			return nil, err
 		}
 		desired := q.Action == "join"
 		change := plan["ranked"] != desired
-		if q.Apply != "" && !x.original.Equal(plan) {
+		if q.Apply != "" && !target.original.Equal(plan) {
 			return nil, bz.Invalid("The target, version or status differs from the preview. Preview again.")
 		}
 		if q.Apply == "" {
-			if e = x.slot.Save(plan, ladderCompatible); e != nil {
-				return nil, e
+			if err = target.slot.Save(plan, ladderCompatible); err != nil {
+				return nil, err
 			}
 		}
 		if q.Apply == "" || !change {
-			return result.With(bz.Object{"dry_run": q.Apply == "", "change_required": change, "changed": false, "score_reset_risk": change}), nil
+			return result.With(bz.Object{
+				"dry_run":          q.Apply == "",
+				"change_required":  change,
+				"changed":          false,
+				"score_reset_risk": change,
+			}), nil
 		}
 		if !q.AcceptScoreReset {
 			return nil, bz.Invalid("This may reset your score. Obtain explicit approval. Preview again before applying with --accept-score-reset.")
 		}
-		src, _, e := c.Listing(x.uid)
-		if e != nil {
-			return nil, e
+		return applyMembership(c, target, q, plan, result["score"], path)
+	})
+}
+
+// The endpoint toggles membership. Recheck the plan, record it before sending,
+// and verify the resulting state instead of retrying an uncertain toggle.
+func applyMembership(c *bz.Client, target ladderTarget, q Request, plan bz.Object, previousScore any, path string) (bz.Object, error) {
+	src, _, err := c.Listing(target.accountID)
+	if err != nil {
+		return nil, err
+	}
+	latest, _, err := membership(c, src, target.accountID, q)
+	if err != nil {
+		return nil, err
+	}
+	if !latest.Equal(plan) {
+		return nil, bz.Invalid("Ladder status or target changed before submission. Check again.")
+	}
+	if err = opstate.Invalidate(target.path); err != nil {
+		return nil, err
+	}
+	if _, err = opstate.SavePending(path, plan, nil); err != nil {
+		return nil, err
+	}
+
+	phase, status := "submit", "pending"
+	reply, err := c.Submit("/mybots/rankbot", url.Values{"botid": {q.BotID}})
+	if bz.ErrorCode(err) == "REJECTED" {
+		if removeErr := bz.RemoveFile(path); removeErr != nil {
+			return nil, removeErr
 		}
-		latest, _, e := membership(c, src, x.uid, q)
-		if e != nil {
-			return nil, e
-		}
-		if !latest.Equal(plan) {
-			return nil, bz.Invalid("Ladder status or target changed before submission. Check again.")
-		}
-		if e = opstate.Invalidate(x.path); e != nil {
-			return nil, e
-		}
-		if _, e = opstate.SavePending(path, plan, nil); e != nil {
-			return nil, e
-		}
-		phase, status := "submit", "pending"
-		reply, e := c.Submit("/mybots/rankbot", url.Values{"botid": {q.BotID}})
-		if bz.ErrorCode(e) == "REJECTED" {
-			if err := bz.RemoveFile(path); err != nil {
+		return nil, err
+	}
+	if err == nil {
+		switch {
+		case ops.Receipt(reply, plan)["receipt_conflict"] == true:
+			if _, err = opstate.SavePending(path, plan.Clone().With(bz.Object{"conflict": true}), nil); err != nil {
 				return nil, err
 			}
-			return nil, e
-		}
-		if e == nil {
-			switch {
-			case ops.Receipt(reply, plan)["receipt_conflict"] == true:
-				if _, e = opstate.SavePending(path, plan.Clone().With(bz.Object{"conflict": true}), nil); e != nil {
-					return nil, e
-				}
-				e = bz.Uncertain("The receipt does not match the target.", bz.Object{"error_code": "TARGET_CONFLICT"})
-				status = "conflict"
-			case reply.Map("bot")["ranked"] != desired:
-				e = bz.Uncertain("The membership change is unconfirmed.")
-			default:
-				phase = "verify"
-				x.html, _, e = c.Listing(x.uid)
-				if e == nil {
-					var out bz.Object
-					out, e = confirmSwitch(c, x, q, plan, path)
-					if e == nil {
-						return out.With(bz.Object{"previous_score": result["score"]}), nil
-					}
+			err = bz.Uncertain("The receipt does not match the target.", bz.Object{"error_code": "TARGET_CONFLICT"})
+			status = "conflict"
+		case reply.Map("bot")["ranked"] != (q.Action == "join"):
+			err = bz.Uncertain("The membership change is unconfirmed.")
+		default:
+			phase = "verify"
+			target.html, _, err = c.Listing(target.accountID)
+			if err == nil {
+				var out bz.Object
+				out, err = confirmSwitch(c, target, q, plan, path)
+				if err == nil {
+					return out.With(bz.Object{"previous_score": previousScore}), nil
 				}
 			}
 		}
-		return nil, bz.Uncertain("Ladder status is unconfirmed. Verify the pending change with --reconcile. Do not resubmit.", bz.ErrorInfo(e), bz.Object{"action": q.Action, "phase": phase, "status": status, "account_id": x.uid, "bot_id": q.BotID, "next_command": []string{"botzone", "ladder", q.Action, q.BotID, "--reconcile"}})
-	})
+	}
+	return nil, bz.Uncertain(
+		"Ladder status is unconfirmed. Verify the pending change with --reconcile. Do not resubmit.",
+		bz.ErrorInfo(err), bz.Object{
+			"action":       q.Action,
+			"phase":        phase,
+			"status":       status,
+			"account_id":   target.accountID,
+			"bot_id":       q.BotID,
+			"next_command": []string{"botzone", "ladder", q.Action, q.BotID, "--reconcile"},
+		})
 }

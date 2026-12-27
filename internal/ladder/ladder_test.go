@@ -14,7 +14,13 @@ import (
 )
 
 func rankRow(rank int, bot, author, vid string, v int) string {
-	return fmt.Sprintf(`<tr data-botid="%s"><td>%d</td><td itemprop="name">Demo</td><td itemprop="author"><a href="/account/%s">Alice</a></td><td>1000</td><td>Amazons</td><td itemprop="version">%d</td><td><button class="btnCopyID" onclick="Botzone.copy('%s')"></button></td></tr>`, bot, rank, author, v, vid)
+	return fmt.Sprintf(
+		`<tr data-botid="%s"><td>%d</td><td itemprop="name">Demo</td>`+
+			`<td itemprop="author"><a href="/account/%s">Alice</a></td>`+
+			`<td>1000</td><td>Amazons</td><td itemprop="version">%d</td>`+
+			`<td><button class="btnCopyID" onclick="Botzone.copy('%s')"></button></td></tr>`,
+		bot, rank, author, v, vid,
+	)
 }
 
 func rankSite(t *testing.T) (*testsite.BotSite, *bz.Client) {

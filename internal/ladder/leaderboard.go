@@ -36,58 +36,75 @@ func rankPath(path string, n int) string {
 	return fmt.Sprintf("%s?page=%d", path, n)
 }
 
+// leaders validates the column layout before treating any cell as a Bot field.
 func leaders(rows []bz.Row, first int) ([]bz.Object, error) {
 	entries := []bz.Object{}
-	for _, r := range rows {
-		if r.BotID == "" && r.CopyID == "" && !slices.Contains(r.Props, "version") {
+	for _, row := range rows {
+		if row.BotID == "" && row.CopyID == "" && !slices.Contains(row.Props, "version") {
 			continue
 		}
-		v := r.Cells
-		if len(v) < 6 || r.Props[1] != "name" || r.Props[2] != "author" || r.Props[5] != "version" || v[1] == "" || v[2] == "" || !bz.ValidID(r.BotID) || !bz.ValidID(r.CopyID) || matchdata.ParseScore(v[3]) == nil {
+		cells := row.Cells
+		if len(cells) < 6 ||
+			row.Props[1] != "name" || row.Props[2] != "author" || row.Props[5] != "version" ||
+			cells[1] == "" || cells[2] == "" ||
+			!bz.ValidID(row.BotID) || !bz.ValidID(row.CopyID) || matchdata.ParseScore(cells[3]) == nil {
 			return nil, bz.Invalid("The leaderboard is missing columns or IDs. Stopped to avoid reporting incorrect results.")
 		}
-		rank, e := strconv.Atoi(v[0])
-		if e != nil || rank != first+len(entries) {
+		rank, err := strconv.Atoi(cells[0])
+		if err != nil || rank != first+len(entries) {
 			return nil, bz.Invalid("Ranks are not consecutive. Check the original leaderboard.")
 		}
-		version, e := strconv.Atoi(v[5])
-		if e != nil {
+		version, err := strconv.Atoi(cells[5])
+		if err != nil {
 			return nil, bz.Invalid("Invalid version on the leaderboard.")
 		}
-		entries = append(entries, bz.Object{"rank": rank, "name": v[1], "author": v[2], "score": matchdata.ParseScore(v[3]), "version": version, "author_id": r.AuthorID, "description": v[4], "extension": r.Extension, "open_source": r.Open, "bot_id": r.BotID, "copy_id": r.CopyID})
+		entries = append(entries, bz.Object{
+			"rank":        rank,
+			"name":        cells[1],
+			"author":      cells[2],
+			"score":       matchdata.ParseScore(cells[3]),
+			"version":     version,
+			"author_id":   row.AuthorID,
+			"description": cells[4],
+			"extension":   row.Extension,
+			"open_source": row.Open,
+			"bot_id":      row.BotID,
+			"copy_id":     row.CopyID,
+		})
 	}
 	return entries, nil
 }
 
+// Board reads the inclusive rank range and stops at the last available page.
 func Board(c *bz.Client, game string, start, end int) (bz.Object, error) {
 	limit := end - start + 1
-	selected, e := games.Select(c, game)
-	if e != nil {
-		return nil, e
+	selected, err := games.Select(c, game)
+	if err != nil {
+		return nil, err
 	}
 	path := "/game/ranklist/" + selected.String("game_id")
 	bots := []bz.Object{}
 	sources := []string{}
 	seen := map[string]bool{}
-	for n := (start - 1) / pageSize; len(bots) < limit; n++ {
-		u := rankPath(path, n)
-		src, e := c.Public(u)
-		if e != nil {
-			return nil, e
+	for page := (start - 1) / pageSize; len(bots) < limit; page++ {
+		pagePath := rankPath(path, page)
+		html, err := c.Public(pagePath)
+		if err != nil {
+			return nil, err
 		}
-		rows, e := leaders(bz.Tables(src), 1+pageSize*n)
-		if e != nil {
-			return nil, e
+		rows, err := leaders(bz.Tables(html), 1+pageSize*page)
+		if err != nil {
+			return nil, err
 		}
-		sources = append(sources, bz.Site+u)
-		for _, b := range rows {
-			id := b.String("bot_id")
-			if seen[id] {
+		sources = append(sources, bz.Site+pagePath)
+		for _, bot := range rows {
+			botID := bot.String("bot_id")
+			if seen[botID] {
 				return nil, bz.Invalid("Ranks changed between pages. Try again later.")
 			}
-			seen[id] = true
-			if b.Int("rank") >= start && len(bots) < limit {
-				bots = append(bots, b)
+			seen[botID] = true
+			if bot.Int("rank") >= start && len(bots) < limit {
+				bots = append(bots, bot)
 			}
 		}
 		if len(rows) < pageSize {
@@ -97,51 +114,76 @@ func Board(c *bz.Client, game string, start, end int) (bz.Object, error) {
 	if len(bots) == 0 {
 		return nil, bz.Invalid("No rankings in this range. Check the board, range or page structure.")
 	}
-	return selected.With(bz.Object{"source": sources[0], "pages": sources, "start": start, "end": end, "requested": limit, "returned": len(bots), "fetched_at": bz.Timestamp(), "bots": bots}), nil
+	return selected.With(bz.Object{
+		"source":     sources[0],
+		"pages":      sources,
+		"start":      start,
+		"end":        end,
+		"requested":  limit,
+		"returned":   len(bots),
+		"fetched_at": bz.Timestamp(),
+		"bots":       bots,
+	}), nil
 }
 
-func Status(c *bz.Client, id string) (bz.Object, error) {
-	info, e := query.Public(c, id, true)
-	if e != nil {
-		return nil, e
+// Status checks which version is ranked against the Bot's version history.
+func Status(c *bz.Client, botID string) (bz.Object, error) {
+	info, err := query.Public(c, botID, true)
+	if err != nil {
+		return nil, err
 	}
 	history := info["history"].([][]any)
 	delete(info, "history")
-	info.With(bz.Object{"rank": nil, "ranked_version": nil, "ranked_version_id": nil, "rank_source": nil})
+	info.With(bz.Object{
+		"rank":              nil,
+		"ranked_version":    nil,
+		"ranked_version_id": nil,
+		"rank_source":       nil,
+	})
 	if info["ranked"] == true {
 		path := "/game/ranklist/" + info.String("game_id")
-		u := path + "/" + id
+		rankURL := path + "/" + botID
 		first := 1
-		resp, e := c.Exchange(bz.Request{Path: u})
-		if e != nil {
-			n, ok := rankPage(path, id, resp.Header.Get("Location"))
+		// The Bot-specific URL may redirect to a page and an anchor for this Bot.
+		response, err := c.Exchange(bz.Request{Path: rankURL})
+		if err != nil {
+			page, ok := rankPage(path, botID, response.Header.Get("Location"))
 			if !ok {
-				return nil, e
+				return nil, err
 			}
-			first += n * pageSize
-			u = rankPath(path, n)
-			resp, e = c.Exchange(bz.Request{Path: u})
-			if e != nil {
-				return nil, e
+			first += page * pageSize
+			rankURL = rankPath(path, page)
+			response, err = c.Exchange(bz.Request{Path: rankURL})
+			if err != nil {
+				return nil, err
 			}
 		}
-		src, e := bz.DecodePage(resp.Body, false)
-		if e != nil {
-			return nil, e
+		html, err := bz.DecodePage(response.Body, false)
+		if err != nil {
+			return nil, err
 		}
-		entries, e := leaders(bz.Tables(src), first)
-		if e != nil {
-			return nil, e
+		entries, err := leaders(bz.Tables(html), first)
+		if err != nil {
+			return nil, err
 		}
-		row, e := query.SingleBot(entries, id)
-		if e != nil || row["author_id"] != info["author_id"] {
+		row, err := query.SingleBot(entries, botID)
+		if err != nil || row["author_id"] != info["author_id"] {
 			return nil, bz.Invalid("Leaderboard pages changed or the owner does not match. Query again later.")
 		}
 		version := row.Int("version")
 		if version < 0 || version >= len(history) || history[version][0] != row["copy_id"] {
 			return nil, bz.Invalid("The version IDs in the leaderboard and version history conflict. Query again.")
 		}
-		info.With(bz.Object{"rank": row["rank"], "score": row["score"], "ranked_version": version, "ranked_version_id": row["copy_id"], "rank_source": bz.Site + u})
+		info.With(bz.Object{
+			"rank":              row["rank"],
+			"score":             row["score"],
+			"ranked_version":    version,
+			"ranked_version_id": row["copy_id"],
+			"rank_source":       bz.Site + rankURL,
+		})
 	}
-	return info.With(bz.Object{"latest_on_ladder": info["ranked"] == true && info["ranked_version_id"] == info["version_id"], "fetched_at": bz.Timestamp()}), nil
+	return info.With(bz.Object{
+		"latest_on_ladder": info["ranked"] == true && info["ranked_version_id"] == info["version_id"],
+		"fetched_at":       bz.Timestamp(),
+	}), nil
 }
