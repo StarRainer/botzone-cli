@@ -8,11 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 )
@@ -25,87 +23,81 @@ type app struct {
 	partial bool
 	started bool
 }
+
 type handler func(*cobra.Command, []string) (any, error)
-type usageError string
 
-func (e usageError) Error() string { return string(e) }
-func Usage(s string) error         { return usageError(s) }
-
-func group(root *cobra.Command, name, help string) *cobra.Command {
-	c := &cobra.Command{Use: name, Short: help, Args: cobra.NoArgs}
-	c.RunE = func(*cobra.Command, []string) error { return Usage("Specify a subcommand.") }
-	root.AddCommand(c)
-	return c
-}
-
-func (a *app) command(parent *cobra.Command, use, help string, min, max int, h handler) *cobra.Command {
-	c := &cobra.Command{Use: use, Short: help, Args: cobra.RangeArgs(min, max), DisableFlagsInUseLine: false}
-	c.RunE = func(cmd *cobra.Command, args []string) error {
-		a.started = true
-		var err error
-		a.result, err = h(cmd, args)
-		return err
+func group(root *cobra.Command, name, summary string) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   name,
+		Short: summary,
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			return Usage("Specify a subcommand.")
+		},
 	}
-	parent.AddCommand(c)
-	return c
+	root.AddCommand(cmd)
+	return cmd
 }
 
-func flagOnce(f *pflag.FlagSet, name, usage string) {
-	f.Var(&singleValue{}, name, usage)
-}
-
-type singleValue struct {
-	set bool
-	val string
-}
-
-func (v *singleValue) Type() string   { return "value" }
-func (v *singleValue) String() string { return v.val }
-func (v *singleValue) Set(s string) error {
-	if v.set {
-		return Usage("Specify this option only once.")
+func (a *app) command(parent *cobra.Command, use, summary string, min, max int, run handler) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   use,
+		Short: summary,
+		Args:  cobra.RangeArgs(min, max),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			a.started = true
+			var err error
+			a.result, err = run(cmd, args)
+			return err
+		},
 	}
-	v.set = true
-	v.val = s
-	return nil
-}
-func value(c *cobra.Command, key string) string {
-	if f := c.Flags().Lookup(key); f != nil {
-		return f.Value.String()
-	}
-	return ""
-}
-func enabled(c *cobra.Command, key string) bool { return value(c, key) == "true" }
-func arg(args []string, i int) string {
-	if i < len(args) {
-		return args[i]
-	}
-	return ""
-}
-func positive(s string) (int, error) {
-	n, err := strconv.Atoi(s)
-	if err != nil || n <= 0 {
-		return 0, Usage("Use a positive integer.")
-	}
-	return n, nil
-}
-func id(s string) error {
-	if !bz.ValidID(s) {
-		return Usage("Enter the full ID (24 lowercase hexadecimal characters).")
-	}
-	return nil
-}
-func writeJSON(w io.Writer, v any) error {
-	e := json.NewEncoder(w)
-	e.SetEscapeHTML(false)
-	return e.Encode(v)
+	parent.AddCommand(cmd)
+	return cmd
 }
 
 func newApp(client *bz.Client, in *os.File, out, stderr io.Writer) *app {
-	root := &cobra.Command{Use: "botzone", Short: "Interact with Botzone from the terminal", SilenceErrors: true, SilenceUsage: true, DisableSuggestions: true}
+	root := &cobra.Command{
+		Use:   "botzone",
+		Short: "Explore Botzone games, watch matches and manage your Bots",
+		Long: `Explore games, rankings and replays without signing in.
+Start with "botzone matches list game Amazons 5". For a replay, replace
+MATCH_ID below with the match_id of a finished match.
+
+For your own Bots, run "botzone auth login" in a trusted terminal.
+Get ACCOUNT_ID from "botzone auth whoami" and BOT_ID from "botzone bot list".
+Replace these placeholders with full IDs (24 lowercase hexadecimal characters).
+
+For commands that accept --apply, omit it to preview changes first.
+"botzone localai play" starts a real match immediately.
+Never put passwords, cookies or keys in command arguments.`,
+		Example: `  botzone matches list game Amazons 5
+  botzone matches download ./replays MATCH_ID
+  botzone game list
+  botzone game rules Amazons
+  botzone ladder board Amazons 1 10
+  botzone bot create --help`,
+		SilenceErrors:      true,
+		SilenceUsage:       true,
+		DisableSuggestions: true,
+	}
 	root.CompletionOptions.DisableDefaultCmd = true
 	root.SetOut(out)
 	root.SetErr(stderr)
+	root.SetHelpCommand(&cobra.Command{
+		Use:   "help [command]",
+		Short: "Show help for a command",
+		Run: func(cmd *cobra.Command, args []string) {
+			// Cobra's default help echoes unknown topics, which may contain secrets.
+			target, _, err := root.Find(args)
+			if err != nil {
+				cmd.Println("Unknown help topic.")
+				target = root
+			}
+			target.InitDefaultHelpFlag()
+			_ = target.Help()
+		},
+	})
+
 	a := &app{root: root, client: client, input: in}
 	a.auth()
 	a.localAI()
@@ -118,17 +110,26 @@ func newApp(client *bz.Client, in *os.File, out, stderr io.Writer) *app {
 	return a
 }
 
+func writeJSON(w io.Writer, v any) error {
+	encoder := json.NewEncoder(w)
+	encoder.SetEscapeHTML(false)
+	return encoder.Encode(v)
+}
+
 func (a *app) run(ctx context.Context, args []string) int {
 	root := a.root
 	root.SetArgs(args)
 	errOut := root.ErrOrStderr()
 	if len(args) == 0 {
-		root.Help()
+		root.InitDefaultHelpFlag()
+		root.InitDefaultHelpCmd()
+		_ = root.Help()
 		return 2
 	}
 	if args[0] == "localai" {
 		for _, arg := range args[1:] {
-			switch strings.SplitN(arg, "=", 2)[0] {
+			name, _, _ := strings.Cut(arg, "=")
+			switch name {
 			case "--key", "--secret", "--token", "--cookie", "--localai-key":
 				fmt.Fprintln(errOut, "Never put keys or cookies on the command line.")
 				return 2
@@ -168,6 +169,7 @@ func (a *app) run(ctx context.Context, args []string) int {
 	return 0
 }
 
+// Run executes one command and returns its process exit code.
 func Run(ctx context.Context, args []string, in *os.File, out, stderr io.Writer) int {
 	return newApp(bz.NewClient(ctx), in, out, stderr).run(ctx, args)
 }

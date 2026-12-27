@@ -61,7 +61,8 @@ func TestBotWriteContract(t *testing.T) {
 		t.Fatal(plan, site.Posts)
 	}
 	failed := commandResult(t, c, 1, append(args, "--apply", testsite.Account)...)
-	if len(site.Posts) != 1 || site.Posts[0] != "/mybots/create" || site.Public || !site.Persistent || !site.Simple {
+	if len(site.Posts) != 1 || site.Posts[0] != "/mybots/create" ||
+		site.Public || !site.Persistent || !site.Simple {
 		t.Fatal("incorrect submission", site.Posts)
 	}
 	pending := commandResult(t, c, 0, "bot", "pending")
@@ -94,9 +95,11 @@ func TestStorageWriteContract(t *testing.T) {
 		case "GET /mybots":
 			return testsite.Response(200, testsite.ListingHTML()), nil
 		case "GET /userfiles":
-			page := "<html><input name='path' value=''><span id='lblFolderSize'>0</span><span id='lblMaxSize'>999999</span>"
+			page := "<html><input name='path' value=''>" +
+				"<span id='lblFolderSize'>0</span><span id='lblMaxSize'>999999</span>"
 			if posts != 0 {
-				page += "<a href='/userfiles/--help'><span class='glyphicon-file'></span></a><button onclick='Delete(this)' data-filename='/--help'></button>"
+				page += "<a href='/userfiles/--help'><span class='glyphicon-file'></span></a>" +
+					"<button onclick='Delete(this)' data-filename='/--help'></button>"
 			}
 			return testsite.Response(200, page+"</html>"), nil
 		case "GET /userfiles/--help":

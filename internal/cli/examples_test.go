@@ -16,9 +16,9 @@ import (
 // These vectors are the guide examples at CrystaSkills d0c8c48, with dummy
 // IDs. Exercise Cobra's real routing, flags and arity without invoking handlers.
 func TestOriginalExamples(t *testing.T) {
-	file, e := os.Open("testdata/commands.jsonl")
-	if e != nil {
-		t.Fatal(e)
+	file, err := os.Open("testdata/commands.jsonl")
+	if err != nil {
+		t.Fatal(err)
 	}
 	defer file.Close()
 	client := offlineClient(t)
@@ -28,8 +28,8 @@ func TestOriginalExamples(t *testing.T) {
 	seen := map[string]bool{}
 	for scan.Scan() {
 		var args []string
-		if e = json.Unmarshal(scan.Bytes(), &args); e != nil || len(args) < 2 {
-			t.Fatal("invalid example", args, e)
+		if err = json.Unmarshal(scan.Bytes(), &args); err != nil || len(args) < 2 {
+			t.Fatal("invalid example", args, err)
 		}
 		key := strings.Join(args, "\x00")
 		if vectors[key] {
@@ -37,28 +37,34 @@ func TestOriginalExamples(t *testing.T) {
 		}
 		vectors[key] = true
 		a := newApp(client, nil, io.Discard, io.Discard)
-		cmd, _, e := a.root.Find(args)
-		if e != nil || cmd.CommandPath() != "botzone "+strings.Join(args[:2], " ") {
-			t.Fatal(args, e)
+		cmd, _, err := a.root.Find(args)
+		if err != nil || cmd.CommandPath() != "botzone "+strings.Join(args[:2], " ") {
+			t.Fatal(args, err)
 		}
 		called := false
-		cmd.RunE = func(c *cobra.Command, _ []string) error { called = true; return nil }
+		cmd.RunE = func(*cobra.Command, []string) error {
+			called = true
+			return nil
+		}
 		a.root.SetArgs(args)
-		if e = a.root.ExecuteContext(client.Ctx); e != nil || !called {
-			t.Fatal(args, e)
+		if err = a.root.ExecuteContext(client.Ctx); err != nil || !called {
+			t.Fatal(args, err)
 		}
 		seen[cmd.CommandPath()] = true
 		if enabled(cmd, "reconcile") {
 			recovery[cmd.CommandPath()] = true
 		}
 	}
-	if e := scan.Err(); e != nil {
-		t.Fatal(e)
+	if err := scan.Err(); err != nil {
+		t.Fatal(err)
 	}
 	if len(vectors) != 90 || len(seen) != 45 {
 		t.Fatalf("got %d examples for %d commands, want 90 for 45", len(vectors), len(seen))
 	}
-	for _, command := range []string{"bot create", "bot publish", "bot repair", "bot edit", "bot delete", "ladder challenge", "ladder join", "ladder leave"} {
+	for _, command := range []string{
+		"bot create", "bot publish", "bot repair", "bot edit", "bot delete",
+		"ladder challenge", "ladder join", "ladder leave",
+	} {
 		if !recovery["botzone "+command] {
 			t.Fatal("missing --reconcile example for", command)
 		}
@@ -71,8 +77,9 @@ func TestOriginalExamples(t *testing.T) {
 			}
 			var out bytes.Buffer
 			cmd.SetOut(&out)
-			if e := cmd.Help(); e != nil || !strings.Contains(out.String(), cmd.CommandPath()) || strings.IndexFunc(out.String(), func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0 {
-				t.Fatal(cmd.CommandPath(), e)
+			if err := cmd.Help(); err != nil || !strings.Contains(out.String(), cmd.CommandPath()) ||
+				strings.IndexFunc(out.String(), func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0 {
+				t.Fatal(cmd.CommandPath(), err)
 			}
 		}
 	}
@@ -80,7 +87,8 @@ func TestOriginalExamples(t *testing.T) {
 
 func TestChallengeHelp(t *testing.T) {
 	n, out, err := execute(t, "ladder", "challenge", "--help")
-	if n != 0 || err != "" || !strings.Contains(out, "challenge BOT_ID TARGET") || !strings.Contains(out, "challenge BOT_ID --reconcile") || strings.Contains(out, "[TARGET]") {
+	if n != 0 || err != "" || !strings.Contains(out, "challenge BOT_ID TARGET") ||
+		!strings.Contains(out, "challenge BOT_ID --reconcile") || strings.Contains(out, "[TARGET]") {
 		t.Fatal(n, out, err)
 	}
 }
@@ -123,7 +131,8 @@ func TestInvalidCommandsStayOffline(t *testing.T) {
 			}
 			if tc.exit == 1 {
 				var report map[string]any
-				if out != "" || json.Unmarshal([]byte(err), &report) != nil || report["error_code"] != "VALIDATION_FAILED" {
+				if out != "" || json.Unmarshal([]byte(err), &report) != nil ||
+					report["error_code"] != "VALIDATION_FAILED" {
 					t.Fatal(out, err)
 				}
 			}

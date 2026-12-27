@@ -9,43 +9,72 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/ladder"
 )
 
-func (a *app) challenge(g *cobra.Command) {
-	selectTarget := func(cmd *cobra.Command, args []string) (any, error) {
-		q := ladder.Request{Action: cmd.Name(), BotID: arg(args, 0), Choice: arg(args, 1), Game: value(cmd, "game")}
-		if len(args) > 0 {
-			if e := id(q.BotID); e != nil {
-				return nil, e
-			}
+func (a *app) challenge(ranks *cobra.Command) {
+	opponents := a.command(ranks, "opponents [BOT_ID [TARGET]]",
+		"Check eligible opponents and quota without starting a match", 0, 2, a.selectOpponent)
+	opponents.Long = `Supply your ranked BOT_ID, or use --game if you own one Bot in that game.
+You can omit both if you own just one Bot. With BOT_ID you can also test a
+TARGET (opponent Bot ID, highest, lowest, above or below). No match starts.`
+	opponents.Example = `  botzone ladder opponents --game Amazons
+  botzone ladder opponents BOT_ID above`
+	flagOnce(opponents.Flags(), "game", "Choose a `GAME` with exactly one owned Bot")
+
+	challenge := a.command(ranks, `challenge BOT_ID TARGET [--apply ACCOUNT_ID [--wait SECONDS]]
+  botzone ladder challenge BOT_ID --reconcile [--wait SECONDS]`,
+		"Preview a ranked challenge against one opponent", 1, 2, a.selectOpponent)
+	challenge.DisableFlagsInUseLine = true
+	challenge.Long = `Check "botzone ladder opponents BOT_ID" for eligible opponents and quota.
+TARGET can be an opponent's Bot ID or a strategy (highest, lowest, above
+or below). Strategies select again at submission. Use a Bot ID to choose
+a specific opponent.
+
+Applying starts a real ranked match. If interrupted, omit TARGET when
+checking the result with --reconcile.`
+	challenge.Example = `  botzone ladder challenge BOT_ID highest
+  botzone ladder challenge BOT_ID OPPONENT_BOT_ID
+  botzone ladder challenge BOT_ID --reconcile`
+	writeFlags(challenge, true)
+	flagOnce(challenge.Flags(), "wait", "Wait 1 to 300 `SECONDS` for verification (default 60)")
+}
+
+func (a *app) selectOpponent(cmd *cobra.Command, args []string) (any, error) {
+	request := ladder.Request{
+		Action: cmd.Name(),
+		BotID:  arg(args, 0),
+		Choice: arg(args, 1),
+		Game:   value(cmd, "game"),
+	}
+	if len(args) > 0 {
+		if err := validateID(request.BotID); err != nil {
+			return nil, err
 		}
-		if len(args) > 1 && (q.Choice == q.BotID || !bz.ValidID(q.Choice) && !slices.Contains([]string{"highest", "lowest", "above", "below"}, q.Choice)) {
+	}
+	if len(args) > 1 {
+		strategy := slices.Contains([]string{"highest", "lowest", "above", "below"}, request.Choice)
+		if request.Choice == request.BotID || !bz.ValidID(request.Choice) && !strategy {
 			return nil, Usage("Choose another Bot ID or highest, lowest, above or below.")
 		}
-		if q.Action == "opponents" {
-			if cmd.Flags().Changed("game") && (q.BotID != "" || q.Game == "") {
-				return nil, Usage("Specify your Bot ID or --game GAME.")
-			}
-			return ladder.Opponents(a.client, q)
-		}
-		w, e := writeOptions(cmd, "")
-		if e != nil {
-			return nil, e
-		}
-		q.WriteOptions = w
-		if q.Reconcile != (len(args) == 1) {
-			return nil, Usage("Specify an opponent or strategy for a challenge. Omit the target for --reconcile.")
-		}
-		if cmd.Flags().Changed("wait") {
-			q.Wait, e = positive(value(cmd, "wait"))
-			if e != nil {
-				return nil, e
-			}
-		}
-		return ladder.Challenge(a.client, q)
 	}
-	cmd := a.command(g, "opponents [BOT_ID] [TARGET]", "List eligible opponents and quota without starting a match", 0, 2, selectTarget)
-	flagOnce(cmd.Flags(), "game", "Choose a game with exactly one owned Bot")
-	cmd = a.command(g, "challenge BOT_ID TARGET [--apply ACCOUNT_ID [--wait SECONDS]]\n  botzone ladder challenge BOT_ID --reconcile [--wait SECONDS]", "Preview a challenge by opponent ID or highest, lowest, above, below. Strategies reselect at submission.", 1, 2, selectTarget)
-	cmd.DisableFlagsInUseLine = true
-	writeFlags(cmd, true)
-	flagOnce(cmd.Flags(), "wait", "Verification time limit in seconds with --apply or --reconcile (default 60, maximum 300)")
+	if request.Action == "opponents" {
+		if cmd.Flags().Changed("game") && (request.BotID != "" || request.Game == "") {
+			return nil, Usage("Specify your Bot ID or --game GAME.")
+		}
+		return ladder.Opponents(a.client, request)
+	}
+	options, err := writeOptions(cmd, "")
+	if err != nil {
+		return nil, err
+	}
+	request.WriteOptions = options
+	// Reconciliation uses the recorded opponent, even for a strategy.
+	if request.Reconcile != (len(args) == 1) {
+		return nil, Usage("Specify an opponent or strategy for a challenge. Omit the target for --reconcile.")
+	}
+	if cmd.Flags().Changed("wait") {
+		request.Wait, err = positive(value(cmd, "wait"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	return ladder.Challenge(a.client, request)
 }

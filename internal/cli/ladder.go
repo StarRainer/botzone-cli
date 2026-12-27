@@ -7,49 +7,78 @@ import (
 )
 
 func (a *app) ladder() {
-	g := group(a.root, "ladder", "Read rankings and manage ladder participation")
-	a.challenge(g)
-	a.command(g, "board GAME [START END]", "Show a rank range (default top 10)", 1, 3, func(_ *cobra.Command, args []string) (any, error) {
-		start, end := 1, 10
-		if len(args) == 2 {
-			return nil, Usage("Specify both ranks.")
+	ranks := group(a.root, "ladder", "Read rankings and manage ranked matches")
+	ranks.Long = `Read the public board without signing in. To play, find your BOT_ID with
+"botzone bot list", then check status, eligible opponents and quota.
+Challenge, join and leave preview changes until you use --apply.
+Use "botzone bot pending" to check interrupted ladder changes.`
+	ranks.Example = `  botzone ladder board Amazons 1 10
+  botzone ladder status BOT_ID
+  botzone ladder opponents BOT_ID
+  botzone ladder challenge BOT_ID highest`
+
+	board := a.command(ranks, "board GAME [START END]", "Show a rank range (default top 10)", 1, 3, a.board)
+	board.Long = `Choose a game from "botzone game list". Give both ranks to view an
+inclusive range starting at 1, or omit both for the top 10.`
+	board.Example = `  botzone ladder board Amazons
+  botzone ladder board Amazons 26 40`
+
+	history := a.command(ranks, "history BOT_ID", "Show your Bot's recent ranked matches", 1, 1, a.rankedBot)
+	history.Example = "  botzone ladder history BOT_ID"
+	status := a.command(ranks, "status BOT_ID", "Show rank, score and ranked version", 1, 1, a.rankedBot)
+	status.Example = "  botzone ladder status BOT_ID"
+
+	join := a.command(ranks, "join BOT_ID", "Preview joining the ladder", 1, 1, a.rankedBot)
+	leave := a.command(ranks, "leave BOT_ID", "Preview leaving the ladder", 1, 1, a.rankedBot)
+	for _, cmd := range []*cobra.Command{join, leave} {
+		cmd.Long = cmd.Short + `. Check your Bot with "botzone ladder status BOT_ID".
+Changing membership may reset your score. Obtain separate approval before
+using --accept-score-reset with --apply.`
+		cmd.Example = "  " + cmd.CommandPath() + " BOT_ID"
+		cmd.Flags().Bool("accept-score-reset", false, "Accept a possible score reset with --apply")
+		writeFlags(cmd, true)
+	}
+	a.challenge(ranks)
+}
+
+func (a *app) board(_ *cobra.Command, args []string) (any, error) {
+	start, end := 1, 10
+	switch len(args) {
+	case 2:
+		return nil, Usage("Specify both ranks.")
+	case 3:
+		var err error
+		start, err = positive(args[1])
+		if err != nil {
+			return nil, err
 		}
-		if len(args) == 3 {
-			var e error
-			start, e = positive(args[1])
-			if e != nil {
-				return nil, e
-			}
-			end, e = positive(args[2])
-			if e != nil || end < start {
-				return nil, Usage("The last rank must be at least the first.")
-			}
-		}
-		return ladder.Board(a.client, args[0], start, end)
-	})
-	for _, s := range []struct{ name, help string }{
-		{"history", "Show your Bot's recent ranked matches"}, {"status", "Show rank, score and ranked version"},
-		{"join", "Preview joining the ladder. Score may reset."}, {"leave", "Preview leaving the ladder. Score may reset."},
-	} {
-		cmd := a.command(g, s.name+" BOT_ID", s.help, 1, 1, func(cmd *cobra.Command, args []string) (any, error) {
-			if e := id(args[0]); e != nil {
-				return nil, e
-			}
-			switch s.name {
-			case "history":
-				return ladder.History(a.client, args[0])
-			case "status":
-				return ladder.Status(a.client, args[0])
-			}
-			w, e := writeOptions(cmd, "")
-			if e != nil {
-				return nil, e
-			}
-			return ladder.Membership(a.client, ladder.Request{Action: s.name, BotID: args[0], AcceptScoreReset: enabled(cmd, "accept-score-reset"), WriteOptions: w})
-		})
-		if s.name == "join" || s.name == "leave" {
-			writeFlags(cmd, true)
-			cmd.Flags().Bool("accept-score-reset", false, "Acknowledge the possible score reset with --apply")
+		end, err = positive(args[2])
+		if err != nil || end < start {
+			return nil, Usage("The last rank must be at least the first.")
 		}
 	}
+	return ladder.Board(a.client, args[0], start, end)
+}
+
+func (a *app) rankedBot(cmd *cobra.Command, args []string) (any, error) {
+	botID := args[0]
+	if err := validateID(botID); err != nil {
+		return nil, err
+	}
+	switch cmd.Name() {
+	case "history":
+		return ladder.History(a.client, botID)
+	case "status":
+		return ladder.Status(a.client, botID)
+	}
+	options, err := writeOptions(cmd, "")
+	if err != nil {
+		return nil, err
+	}
+	return ladder.Membership(a.client, ladder.Request{
+		Action:           cmd.Name(),
+		BotID:            botID,
+		AcceptScoreReset: enabled(cmd, "accept-score-reset"),
+		WriteOptions:     options,
+	})
 }

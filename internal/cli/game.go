@@ -3,22 +3,35 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
-	games "github.com/StarRainer/botzone-cli/internal/game"
+	"github.com/StarRainer/botzone-cli/internal/game"
 )
 
 func (a *app) game() {
-	g := group(a.root, "game", "Look up games, rules, examples and judge source")
+	games := group(a.root, "game", "Look up games, rules, examples and judge source")
+	games.Long = `Use list to find the full Chinese name, English name or game ID for GAME.
+Anyone can read game details and rules. Judge source requires sign-in
+and may be restricted.`
+	games.Example = `  botzone game list
+  botzone game info Amazons
+  botzone game rules Amazons`
+
 	for _, spec := range []struct {
-		use, help string
-		n         int
+		use, summary string
+		args         int
 	}{
-		{"list", "List Chinese and English names, game IDs and player counts", 0},
+		{"list", "List game names, IDs and player counts", 0},
 		{"info GAME", "Show game details and verified rule links", 1},
 		{"rules GAME", "Read official rules, protocol instructions and examples", 1},
 		{"judge GAME", "Read accessible judge source after signing in", 1},
 	} {
-		a.command(g, spec.use, spec.help, spec.n, spec.n, func(cmd *cobra.Command, args []string) (any, error) {
-			return games.Query(a.client, cmd.Name(), arg(args, 0))
-		})
+		cmd := a.command(games, spec.use, spec.summary, spec.args, spec.args, a.queryGame)
+		if cmd.Name() != "list" {
+			cmd.Long = cmd.Short + ".\nUse a full name or game ID from \"botzone game list\"."
+			cmd.Example = "  " + cmd.CommandPath() + " Amazons"
+		}
 	}
+}
+
+func (a *app) queryGame(cmd *cobra.Command, args []string) (any, error) {
+	return game.Query(a.client, cmd.Name(), arg(args, 0))
 }
