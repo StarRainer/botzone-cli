@@ -25,16 +25,19 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - name: Reject tracked build artifacts
+        run: bash .github/scripts/check-artifacts.sh
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
       - name: Lint GitHub Actions workflows
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
       - name: Check formatting of tracked Go files
         run: |
@@ -54,13 +57,15 @@ jobs:
           git diff --exit-code -- go.mod go.sum
 
       - name: Run go vet
+        env:
+          GOPROXY: 'off'
         run: go vet ./...
 
-      - name: Check that the CLI excludes test helpers
+      - name: Keep test-only dependencies out of the CLI
         run: |
           go list -deps ./cmd/botzone > "$RUNNER_TEMP/deps"
-          if grep -E '^(testing|.*/internal/testsite)$' "$RUNNER_TEMP/deps"; then
-            echo "The production CLI must not import test helpers."
+          if grep -E '^(testing|go\.yaml\.in/yaml/v3|.*/internal/testsite)$' "$RUNNER_TEMP/deps"; then
+            echo "The production CLI must not import test-only dependencies."
             exit 1
           fi
 
@@ -74,11 +79,11 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
@@ -118,11 +123,11 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
 
