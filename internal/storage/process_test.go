@@ -13,6 +13,8 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
+// TestStorageProcessLock checks that only the preview's owner can apply it once.
+// A competing process must stop before posting while the account lock is held.
 func TestStorageProcessLock(t *testing.T) {
 	site, c := storageSite(t)
 	q := Request{Action: "mkdir", Remote: "new"}

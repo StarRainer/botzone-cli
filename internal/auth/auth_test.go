@@ -12,6 +12,7 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
+// TestSession checks credential protection, environment overrides and local logout.
 func TestSession(t *testing.T) {
 	client := testsite.Offline(t, nil)
 	client.Cookie = ""
@@ -75,6 +76,7 @@ func TestSession(t *testing.T) {
 	}
 }
 
+// TestLoginAndIdentity checks that only the new session identifies the account.
 func TestLoginAndIdentity(t *testing.T) {
 	client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path == "/login" {
@@ -110,6 +112,7 @@ func TestLoginAndIdentity(t *testing.T) {
 	}
 }
 
+// TestUnverifiedLoginPreservesSession checks the old cookie in memory and on disk.
 func TestUnverifiedLoginPreservesSession(t *testing.T) {
 	client := testsite.Offline(t, func(req *http.Request) (*http.Response, error) {
 		if req.URL.Path == "/login" {

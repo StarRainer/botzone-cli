@@ -12,6 +12,8 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
+// TestPreflight checks compiler and name blockers and verifies that incomplete
+// creation forms stop the request before any submission.
 func TestPreflight(t *testing.T) {
 	s, c := testsite.Bots(t)
 	q := newBot(t)
@@ -44,6 +46,9 @@ func TestPreflight(t *testing.T) {
 	}
 }
 
+// TestCheckBusyAccount ensures that lock contention surfaces as a lock error.
+// Reporting a pending operation would send the user
+// looking for an unrelated submission.
 func TestCheckBusyAccount(t *testing.T) {
 	_, client := testsite.Bots(t)
 	folder, err := client.AccountDirectory("bot", testsite.Account)
@@ -64,6 +69,8 @@ func TestCheckBusyAccount(t *testing.T) {
 	}
 }
 
+// TestVerifiedRelease covers creation followed by publishing and verifies that each
+// approved preview can be used only once.
 func TestVerifiedRelease(t *testing.T) {
 	s, c := testsite.Bots(t)
 	q := newBot(t)
@@ -92,6 +99,8 @@ func TestVerifiedRelease(t *testing.T) {
 	}
 }
 
+// TestLostRelease checks that a lost response can be reconciled from the saved record
+// even after the local source has been removed.
 func TestLostRelease(t *testing.T) {
 	s, c := testsite.Bots(t)
 	q := newBot(t)
@@ -128,6 +137,8 @@ func TestLostRelease(t *testing.T) {
 	}
 }
 
+// TestRepair verifies that a settings mismatch can be corrected without publishing
+// another version and that public source requires confirmation during repair.
 func TestRepair(t *testing.T) {
 	for _, public := range []bool{false, true} {
 		s, c := testsite.Bots(t)
@@ -164,6 +175,8 @@ func TestRepair(t *testing.T) {
 	}
 }
 
+// TestReleaseConflict checks that stale inputs, conflicting receipts and remote
+// changes cannot trigger a second upload or disclose a private server response.
 func TestReleaseConflict(t *testing.T) {
 	for _, kind := range []string{"owner", "source", "visibility", "version", "receipt", "rejected", "wrong-task", "changed-source", "unknown"} {
 		t.Run(kind, func(t *testing.T) {
@@ -223,6 +236,8 @@ func TestReleaseConflict(t *testing.T) {
 	}
 }
 
+// TestPublicGuard ensures that publishing another version of a public Bot requires
+// explicit approval to keep its source public.
 func TestPublicGuard(t *testing.T) {
 	s, c := testsite.Bots(t)
 	s.Public = true

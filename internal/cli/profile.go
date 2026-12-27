@@ -6,6 +6,7 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/profile"
 )
 
+// profile registers public profile lookup and edits to the signed-in account.
 func (a *app) profile() {
 	profiles := group(a.root, "profile", "View accounts and update your profile")
 	profiles.Long = `Run info without arguments to view your own profile after signing in.
@@ -33,6 +34,7 @@ If a change is interrupted, check "botzone profile info" before trying again.`
 	writeFlags(edit, false)
 }
 
+// editProfile limits changes to a nickname or avatar and checks the apply option.
 func (a *app) editProfile(cmd *cobra.Command, args []string) (any, error) {
 	options, err := writeOptions(cmd, "")
 	if err != nil {

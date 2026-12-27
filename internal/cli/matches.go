@@ -9,6 +9,7 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/matches"
 )
 
+// matches registers public match searches, replay inspection and downloads.
 func (a *app) matches() {
 	replays := group(a.root, "matches", "Find and download public replays without signing in")
 	replays.Long = `Find public matches without signing in. In the matches array, choose a row
@@ -47,6 +48,7 @@ the JSON on stdout even when the command exits with code 1.`
 	download.Example = "  botzone matches download ./replays MATCH_ID"
 }
 
+// listMatches validates the page cursor and restricts version filters to Bot queries.
 func (a *app) listMatches(cmd *cobra.Command, args []string) (any, error) {
 	scope, target := arg(args, 0), arg(args, 1)
 	if len(args) > 0 && (scope != "game" && scope != "bot" || target == "") {
@@ -84,6 +86,7 @@ func (a *app) listMatches(cmd *cobra.Command, args []string) (any, error) {
 	return result, err
 }
 
+// matchDetail checks the full match ID before fetching a public replay.
 func (a *app) matchDetail(_ *cobra.Command, args []string) (any, error) {
 	if err := validateID(args[0]); err != nil {
 		return nil, err
@@ -91,6 +94,7 @@ func (a *app) matchDetail(_ *cobra.Command, args []string) (any, error) {
 	return matches.Detail(a.client, args[0], nil)
 }
 
+// downloadMatches preserves the JSON report when a batch only partly succeeds.
 func (a *app) downloadMatches(_ *cobra.Command, args []string) (any, error) {
 	for _, matchID := range args[1:] {
 		if err := validateID(matchID); err != nil {

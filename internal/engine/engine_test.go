@@ -14,6 +14,8 @@ import (
 	"time"
 )
 
+// TestProtocol checks coordinate conversion in both directions for Ataxx and Amazons.
+// A restarted engine must receive its saved state without debug output.
 func TestProtocol(t *testing.T) {
 	for _, tc := range []struct{ game, simple, json string }{
 		{"Ataxx", "0 0 1 0", `{"x0":0,"y0":0,"x1":1,"y1":0}`},
@@ -70,6 +72,8 @@ func TestProtocol(t *testing.T) {
 	}
 }
 
+// TestPersistentJSONTurn checks that a running JSON engine gets only the new request.
+// Replaying the full history would duplicate turns it has already processed.
 func TestPersistentJSONTurn(t *testing.T) {
 	bot := newConversation("Other", "json")
 	if _, err := bot.receive(`{"turn":1}`, false); err != nil {
@@ -87,6 +91,8 @@ func TestPersistentJSONTurn(t *testing.T) {
 
 const helperEnv = "GO_TEST_BOTZONE_ENGINE_MODE"
 
+// TestMain runs the suite or acts as its child engine in the requested mode.
+// Child modes check that the relay stripped Botzone variables before launch.
 func TestMain(m *testing.M) {
 	mode := os.Getenv(helperEnv)
 	if mode == "" {
@@ -144,6 +150,8 @@ func TestMain(m *testing.M) {
 	os.Exit(0)
 }
 
+// TestNativeProcess exercises real pipes, persistent turns and process cleanup.
+// It also covers early exits, timeouts, oversized output and malformed markers.
 func TestNativeProcess(t *testing.T) {
 	path, err := os.Executable()
 	if err != nil {
@@ -213,6 +221,8 @@ func TestNativeProcess(t *testing.T) {
 	}
 }
 
+// checkWorkerCleanup checks that closing the engine also stops a surviving worker.
+// Once the wrapper exits, only the worker can keep the output pipe open.
 func checkWorkerCleanup(t *testing.T, bot *Engine) {
 	t.Helper()
 	p := bot.process

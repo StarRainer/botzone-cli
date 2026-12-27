@@ -18,6 +18,8 @@ const opponentOwner = "111111111111111111111111"
 
 const opponentVersion = "222222222222222222222222"
 
+// rosterHTML builds a two-player challenge form with the user's Bot already selected
+// and one eligible opponent.
 func rosterHTML() string {
 	field := func(name, v string) string {
 		return fmt.Sprintf(`<span class="pull-left">%s</span><span class="pull-right">%s</span>`, name, v)
@@ -44,6 +46,8 @@ func rosterHTML() string {
 		`</table></form>`
 }
 
+// TestRoster distinguishes malformed challenge forms from valid forms with exhausted
+// quota, unavailable controls or no eligible opponent.
 func TestRoster(t *testing.T) {
 	me := bz.Object{
 		"name":      "Demo",
@@ -82,6 +86,9 @@ func TestRoster(t *testing.T) {
 	}
 }
 
+// TestManualChallenge checks opponent selection, changes since preview and recovery
+// from missing or invalid receipts.
+// Each scenario permits at most one submission.
 func TestManualChallenge(t *testing.T) {
 	for _, scenario := range []string{
 		"ok", "lost", "wrong-version", "rejected", "reconcile", "invalid-receipt",

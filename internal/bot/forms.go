@@ -41,6 +41,8 @@ var settingValues = map[string][2]string{
 	"persistent": {"off", "on"},
 }
 
+// settingValue validates an edit argument and converts switch labels to the booleans
+// stored in the preview. Descriptions retain their text after trimming.
 func settingValue(field, text string) (any, error) {
 	if field == "description" {
 		v := strings.TrimSpace(text)
@@ -56,6 +58,8 @@ func settingValue(field, text string) (any, error) {
 	return text == opts[1], nil
 }
 
+// settingArgument converts a saved setting back to the CLI spelling needed to
+// reconstruct an edit for reconciliation.
 func settingArgument(field string, settings bz.Object) string {
 	if field == "description" {
 		return settings.String("description")
@@ -66,6 +70,8 @@ func settingArgument(field string, settings bz.Object) string {
 	return settingValues[field][0]
 }
 
+// matching returns the IDs of Bots in one game whose names match under Unicode case
+// folding. Callers use all matches to detect ambiguity.
 func matching(bots []bz.Object, gameID, name string) []string {
 	matches := []string{}
 	fold := cases.Fold()
@@ -109,8 +115,8 @@ var required = []string{
 
 var compilerRE = regexp.MustCompile(`^[A-Za-z0-9_+-]{1,16}$`)
 
-// The page can contain both create and edit controls. Keep the forms separate
-// so a missing or disabled field cannot silently change a Bot's settings.
+// parseControls reads creation and edit controls separately so one form cannot supply
+// a missing field on the other. It also records which Bots have a removal control.
 func parseControls(src string) (controls, error) {
 	f := controls{
 		fields:    map[string]bool{},
@@ -221,6 +227,8 @@ func parseControls(src string) (controls, error) {
 	return f, err
 }
 
+// complete reports whether every required creation field was found.
+// Callers check disabled fields separately because the rules differ by operation.
 func (f controls) complete() bool {
 	for _, k := range required {
 		if !f.fields[k] {
@@ -230,6 +238,8 @@ func (f controls) complete() bool {
 	return true
 }
 
+// verifyList checks that the page structure and parsed Bot IDs agree with the account
+// inventory before a missing row can count as evidence of deletion.
 func (f controls) verifyList(bots []bz.Object) error {
 	ids := []string{}
 	for _, b := range bots {
@@ -243,6 +253,8 @@ func (f controls) verifyList(bots []bz.Object) error {
 	return nil
 }
 
+// verifyEdit checks the edit form and, when simple I/O is requested, requires a
+// single game entry that explicitly supports it.
 func (f controls) verifyEdit(gameID string, simple bool) error {
 	for _, k := range []string{
 		"botid",
@@ -275,6 +287,8 @@ func (f controls) verifyEdit(gameID string, simple bool) error {
 	return nil
 }
 
+// checks compares a creation request with the available games, compilers and Bot
+// names. A nil check marks a condition that could not yet be evaluated.
 func (f controls) checks(bots []bz.Object, request Request) bz.Object {
 	rows := f.games[cases.Fold().String(strings.TrimSpace(request.Game))]
 	name := strings.TrimSpace(request.Name)
@@ -330,6 +344,8 @@ func (f controls) checks(bots []bz.Object, request Request) bz.Object {
 	}
 }
 
+// editForm encodes the entire approved settings snapshot because the edit endpoint
+// receives all switches even when only one field changed.
 func editForm(plan bz.Object) (url.Values, error) {
 	settings := plan.Map("after")
 	fields, err := bz.SwitchFields(settings)
@@ -341,12 +357,17 @@ func editForm(plan bz.Object) (url.Values, error) {
 	return fields, nil
 }
 
+// switched selects the three checkbox values reported with a verified release.
 func switched(o bz.Object) bz.Object { return bz.Subset(o, "simple_io", "persistent", "open_source") }
 
+// settings collects the editable switches and description so a change to one field
+// can preserve the others.
 func settings(o bz.Object) bz.Object {
 	return bz.Subset(o, "simple_io", "persistent", "open_source", "description")
 }
 
+// receiptConflict returns the error code and warning for a conflicting write receipt.
+// Unexpected public access takes priority over a target mismatch.
 func receiptConflict(state bz.Object) (string, string) {
 	if bz.Truth(state["visibility_conflict"]) {
 		return "VISIBILITY_CONFLICT", "The receipt shows public source code. Verify visibility immediately."

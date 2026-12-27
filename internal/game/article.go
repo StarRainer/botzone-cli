@@ -23,6 +23,7 @@ var wikiLink = regexp.MustCompile(`^(?:https?:)?//wiki\.botzone\.org\.cn/index\.
 
 var articleSpace = regexp.MustCompile(`[ \r\n]+`)
 
+// skipElement excludes scripts, embedded pages and wiki controls from rules text.
 func skipElement(tag string, attrs bz.Attrs) bool {
 	switch tag {
 	case "script", "style", "noscript", "iframe":
@@ -35,6 +36,7 @@ func skipElement(tag string, attrs bz.Attrs) bool {
 	return false
 }
 
+// addWikiTitle indexes a link by its single nonempty title, ignoring case.
 func (page *article) addWikiTitle(href string) {
 	link, err := url.Parse(href)
 	if err != nil {
@@ -163,7 +165,7 @@ var wikiPointer = regexp.MustCompile(
 
 var boilerplate = regexp.MustCompile(`^(?:Botzone.*游戏|提示[：:]该游戏支持.*对战|(?:游戏)?规则(?:与样例程序)?)$`)
 
-// A title or an instruction to visit the wiki cannot serve as fallback rules.
+// hasRules requires prose beyond the game title, boilerplate or a wiki pointer.
 func (page article) hasRules(game bz.Object) bool {
 	name := bz.Key(game.String("game"))
 	label := bz.Key(game.String("label"))

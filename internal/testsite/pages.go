@@ -16,6 +16,7 @@ var _rawLogJSON=[{"0":{"response":[1],"debug":"inert"},"1":{"verdict":"TLE"}},{"
 alert("not executed");`, id, Version, Account)
 }
 
+// MatchHTML renders a completed two-player match with a public replay link.
 func MatchHTML(matchID string) string {
 	return fmt.Sprintf(`<tr><td>today</td><td>Amazons</td><td>已完成</td><td>
 <div class="matchresult"><div class="score">2</div><a class="smallusername">Alice</a>`+

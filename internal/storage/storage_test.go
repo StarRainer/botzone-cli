@@ -24,6 +24,8 @@ type storeSite struct {
 	lost, corrupt, truncated, missingAction bool
 }
 
+// storageSite serves an in-memory file tree through the offline Botzone client.
+// Tests can alter listings, drop upload replies or corrupt file contents.
 func storageSite(t *testing.T) (*storeSite, *bz.Client) {
 	site := &storeSite{files: map[string][]byte{}, folders: map[string]bool{"": true}}
 	client := testsite.Offline(t, func(req *http.Request) (*http.Response, error) {
@@ -102,6 +104,7 @@ func storageSite(t *testing.T) (*storeSite, *bz.Client) {
 	return site, client
 }
 
+// mustInt parses a decimal form field and fails the test if it is malformed.
 func mustInt(t *testing.T, s string) int {
 	n, e := strconv.Atoi(s)
 	if e != nil {
@@ -110,6 +113,8 @@ func mustInt(t *testing.T, s string) int {
 	return n
 }
 
+// TestStorageLifecycle checks preview, chunked upload, reuse and digest verification.
+// It also verifies the downloaded bytes and prevents overwriting a local file.
 func TestStorageLifecycle(t *testing.T) {
 	site, c := storageSite(t)
 	dir := t.TempDir()
@@ -152,6 +157,8 @@ func TestStorageLifecycle(t *testing.T) {
 	}
 }
 
+// TestStorageRecovery checks that a lost upload reply blocks overlapping changes.
+// Only the original digest can clear the record, without another upload.
 func TestStorageRecovery(t *testing.T) {
 	site, c := storageSite(t)
 	site.lost = true
@@ -186,6 +193,8 @@ func TestStorageRecovery(t *testing.T) {
 	}
 }
 
+// TestStorageTree exercises recursive operations and the delete confirmation.
+// A stale source or corrupted destination must leave the source intact.
 func TestStorageTree(t *testing.T) {
 	for _, action := range []string{"copy", "move", "rename", "delete", "corrupt", "changed", "truncated", "malformed"} {
 		t.Run(action, func(t *testing.T) {
@@ -243,6 +252,8 @@ func TestStorageTree(t *testing.T) {
 	}
 }
 
+// TestStoragePathsAndStaleParent checks invalid paths and disappearing parents.
+// Applying a preview must not recreate a directory that disappeared afterward.
 func TestStoragePathsAndStaleParent(t *testing.T) {
 	for _, s := range []string{
 		"", "/r", "a/", "../file", "a/../b", "a\\\\b", "a/./b", "a?b", "%2f",
@@ -267,6 +278,8 @@ func TestStoragePathsAndStaleParent(t *testing.T) {
 	}
 }
 
+// TestStorageRequiresVerifiedDestination checks that unsafe listings block writes.
+// It covers incomplete pages, inconsistent controls and newly occupied targets.
 func TestStorageRequiresVerifiedDestination(t *testing.T) {
 	local := filepath.Join(t.TempDir(), "input")
 	if e := os.WriteFile(local, []byte("payload"), 0600); e != nil {
@@ -329,6 +342,8 @@ func TestStorageRequiresVerifiedDestination(t *testing.T) {
 	}
 }
 
+// TestStorageVerifyCommand checks argument boundaries in the recovery command.
+// Paths beginning with a dash must follow the option terminator.
 func TestStorageVerifyCommand(t *testing.T) {
 	for _, tc := range []struct {
 		local, remote string

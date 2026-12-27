@@ -13,6 +13,7 @@ import (
 	"time"
 )
 
+// testBinary uses the supplied CLI or builds a temporary copy offline.
 func testBinary(t *testing.T) string {
 	t.Helper()
 	if binary := os.Getenv("BOTZONE_TEST_BINARY"); binary != "" {
@@ -34,6 +35,7 @@ func testBinary(t *testing.T) string {
 	return path
 }
 
+// TestCLIProcess checks exit codes, output streams and cookie privacy.
 func TestCLIProcess(t *testing.T) {
 	binary := testBinary(t)
 	run := func(want int, args ...string) (string, string) {

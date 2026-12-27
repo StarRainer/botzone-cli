@@ -9,6 +9,8 @@ import (
 	games "github.com/StarRainer/botzone-cli/internal/game"
 )
 
+// publicTable fetches one public page, optionally filtered by game and an exclusive
+// match ID cursor. It returns the next cursor and source URL with the parsed rows.
 func publicTable(client *bz.Client, before string, game bz.Object) ([]bz.Object, string, string, error) {
 	path := "/globalmatchlist"
 	params := []string{}
@@ -60,6 +62,8 @@ func List(client *bz.Client, scope, target string, count, version int, before st
 	return Recent(client, count, game, botID, version, before, maxPages)
 }
 
+// includesBot matches a player by Bot ID and, for a nonnegative version number, by
+// the exact release that played the game.
 func includesBot(players []bz.Object, botID string, version int) bool {
 	for _, player := range players {
 		if player["bot_id"] == botID && (version < 0 || player["version"] == version) {

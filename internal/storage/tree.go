@@ -14,12 +14,15 @@ import (
 // Relative paths let us compare two snapshots even when their roots differ.
 type tree map[string]bz.Object
 
+// keys returns sorted relative paths so parents precede their descendants.
 func (t tree) keys() []string { return slices.Sorted(maps.Keys(t)) }
 
+// equal compares the relative paths and metadata of two directory snapshots.
 func (t tree) equal(other tree) bool {
 	return maps.EqualFunc(t, other, func(a, data bz.Object) bool { return a.Equal(data) })
 }
 
+// describe expands relative paths under the supplied root and totals the file sizes.
 func (t tree) describe(root string) bz.Object {
 	entries := []bz.Object{}
 	size := 0
@@ -31,6 +34,7 @@ func (t tree) describe(root string) bz.Object {
 	return bz.Object{"remote": root, "entries": entries, "bytes": size}
 }
 
+// inspect looks up an entry's type and the capacity shown in its parent directory.
 func inspect(c *bz.Client, remote string) (string, int, error) {
 	parent, name := splitRemote(remote)
 	d, err := readDirectory(c, parent, true)
@@ -44,6 +48,8 @@ func inspect(c *bz.Client, remote string) (string, int, error) {
 	return kind, d.capacity, nil
 }
 
+// snapshot records a remote tree by relative path, including empty directories.
+// It reads each file to capture its size and digest.
 func snapshot(c *bz.Client, root string) (tree, error) {
 	kind, capacity, err := inspect(c, root)
 	if err != nil {
@@ -80,6 +86,7 @@ func snapshot(c *bz.Client, root string) (tree, error) {
 	return result, nil
 }
 
+// checkedFile reads a file and rejects any size or digest change since the snapshot.
 func checkedFile(c *bz.Client, remote string, item bz.Object) ([]byte, error) {
 	data, err := fileBytes(c, remote, item.Int("bytes"), true)
 	if err != nil {
@@ -91,8 +98,8 @@ func checkedFile(c *bz.Client, remote string, item bz.Object) ([]byte, error) {
 	return data, nil
 }
 
-// Delete children before their parents. During a move, recheck each copy
-// immediately before deleting its source file.
+// removeTree deletes children before their parents and checks each removal.
+// During a move it rechecks the destination file before deleting its source.
 func removeTree(c *bz.Client, root string, t tree, dest string) error {
 	keys := t.keys()
 	slices.Reverse(keys)
@@ -140,6 +147,8 @@ func removeTree(c *bz.Client, root string, t tree, dest string) error {
 	return nil
 }
 
+// treeOperation previews or applies a copy, move, rename or deletion.
+// A move or rename must verify both trees before removing the source.
 func treeOperation(c *bz.Client, q Request, preview *opstate.Preview) (bz.Object, error) {
 	apply := q.Apply != ""
 	if q.Action == "delete" {
@@ -228,6 +237,8 @@ func treeOperation(c *bz.Client, q Request, preview *opstate.Preview) (bz.Object
 	return plan.With(bz.Object{"verified": true, "source_removed": remove}), nil
 }
 
+// copyTree creates destination directories and copies the approved files in order.
+// It rechecks each source digest and destination before uploading.
 func copyTree(c *bz.Client, src, dest string, t tree, dirs []string) error {
 	if err := makeDirs(c, dirs); err != nil {
 		return err

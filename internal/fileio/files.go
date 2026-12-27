@@ -12,6 +12,8 @@ import (
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 )
 
+// Digest returns the lowercase hexadecimal SHA-256 digest used for local and
+// remote content comparisons.
 func Digest(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
@@ -39,6 +41,8 @@ func SaveNew(path string, data []byte) (string, error) {
 	return destination, nil
 }
 
+// ReadLocal reads a regular file and checks one byte beyond the limit to distinguish
+// an exact fit from an oversized input.
 func ReadLocal(path string, limit int64) ([]byte, error) {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
@@ -59,6 +63,8 @@ func ReadLocal(path string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
+// Metadata records the byte length and SHA-256 digest used to verify
+// transfers and compare previews.
 func Metadata(data []byte) bz.Object {
 	return bz.Object{"bytes": len(data), "sha256": Digest(data)}
 }

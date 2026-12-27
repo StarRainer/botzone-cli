@@ -12,6 +12,8 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
+// ownedHTML models an account page with one populated Bot row and an empty template
+// row that the inventory parser must ignore.
 func ownedHTML() string {
 	return testsite.ListingHTML() +
 		`<a class="botlistitem"><h4></h4></a>` +
@@ -20,6 +22,8 @@ func ownedHTML() string {
 		`<h4>Demo</h4><p class="botdesc">test</p><p class="botversion"><span>1</span></p></a>`
 }
 
+// TestBotVersions checks public filtering and version selection by number, ID and
+// latest, including rejection of duplicate or invalid identifiers.
 func TestBotVersions(t *testing.T) {
 	d := testsite.BotDoc()
 	c := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
@@ -62,6 +66,8 @@ func TestBotVersions(t *testing.T) {
 	}
 }
 
+// TestSourceAndExport checks diff output, private file handling and export isolation.
+// It also rejects a mismatched owner or attachment version.
 func TestSourceAndExport(t *testing.T) {
 	d := testsite.BotDoc()
 	incorrect := false

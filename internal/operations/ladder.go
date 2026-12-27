@@ -18,6 +18,8 @@ type PendingLadder struct {
 	Record        bz.Object
 }
 
+// AppendEvent appends and syncs a timestamped challenge event, adding the journal
+// format only to the copy written to disk.
 func AppendEvent(dir, event string, fields bz.Object) (bz.Object, error) {
 	row := fields.Clone().With(bz.Object{"event": event, "utc": bz.Timestamp()})
 	path := filepath.Join(dir, "events.jsonl")
@@ -93,6 +95,8 @@ func Records(dir string) (map[string]bz.Object, error) {
 	return latest, nil
 }
 
+// validEvent checks that the receipt and completion flags agree with the challenge
+// stage before the event enters the replayed history.
 func validEvent(entry bz.Object) bool {
 	event := entry.String("event")
 	events := []string{"sending", "submitted", "verified", "rejected"}
@@ -118,6 +122,9 @@ func validEvent(entry bz.Object) bool {
 	return true
 }
 
+// validTransition allows a sending event to become submitted or rejected, and a
+// submitted event to become verified. The participants, strategy and prior
+// matches must stay the same.
 func validTransition(previous, next bz.Object) bool {
 	switch previous["event"] {
 	case "sending":
@@ -186,6 +193,8 @@ func Unresolved(dir, accountID string) (*PendingLadder, error) {
 	}, nil
 }
 
+// validSwitch checks the Bot and version recorded before a ladder change. A join
+// starts unranked and a leave must identify the currently ranked version.
 func validSwitch(plan bz.Object) bool {
 	if !bz.HasSettings(plan) || !bz.ValidID(plan.String("bot_id")) ||
 		!bz.ValidID(plan.String("version_id")) || !bz.ValidID(plan.String("game_id")) {
@@ -212,10 +221,14 @@ func validSwitch(plan bz.Object) bool {
 	}
 }
 
+// Next returns the argument list for reconciling the pending action
+// without submitting it again.
 func (p *PendingLadder) Next() []string {
 	return []string{"botzone", "ladder", p.Action, p.BotID, "--reconcile"}
 }
 
+// Problem reports the unresolved ladder action and includes the command
+// that can verify its outcome.
 func (p *PendingLadder) Problem() error {
 	return bz.Uncertain(
 		"A ladder operation is pending. Verify the original result. Do not resubmit.",
@@ -223,6 +236,8 @@ func (p *PendingLadder) Problem() error {
 	)
 }
 
+// CheckLadder checks for a pending action on the same Bot when its ID is known. An
+// invalid ladder record blocks the check.
 func CheckLadder(client *bz.Client, accountID, botID string) error {
 	dir, err := client.AccountDirectory("ladder", accountID)
 	if err != nil || botID == "" {

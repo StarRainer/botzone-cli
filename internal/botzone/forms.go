@@ -19,6 +19,8 @@ var Switches = map[string]string{
 	"opensource":          "open_source",
 }
 
+// HasSettings requires an explicit boolean for every Bot switch so a missing field
+// cannot silently turn a setting off.
 func HasSettings(settings Object) bool {
 	for _, key := range Switches {
 		if _, ok := settings[key].(bool); !ok {
@@ -28,6 +30,8 @@ func HasSettings(settings Object) bool {
 	return true
 }
 
+// SwitchFields encodes verified settings as browser checkboxes. Only checked boxes
+// appear in the submitted form.
 func SwitchFields(settings Object) (url.Values, error) {
 	if !HasSettings(settings) {
 		return nil, Invalid("Bot settings have not been verified.")
@@ -66,6 +70,8 @@ func FormTokens(src string, visit func(tag string, attrs Attrs, text string)) er
 	})
 }
 
+// VerifySwitch accepts a disabled simpleio checkbox only when the control itself is
+// disabled. A disabled ancestor always blocks submission.
 func VerifySwitch(name string, attrs Attrs) error {
 	// Botzone can disable simpleio directly on the checkbox.
 	// A disabled parent always rules out the entire group.
@@ -100,6 +106,7 @@ func FormResult(data []byte) (Object, error) {
 	return obj, nil
 }
 
+// Submit sends a form once and checks Botzone's explicit success flag.
 func (c *Client) Submit(path string, values url.Values) (Object, error) {
 	data, err := c.Post(path, values)
 	if err != nil {
@@ -110,6 +117,8 @@ func (c *Client) Submit(path string, values url.Values) (Object, error) {
 
 var simpleFilename = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
+// validUploadName rejects path separators, dot segments and unsafe header characters.
+// Only storage uploads accept printable names beyond the ASCII subset.
 func validUploadName(field, name string) bool {
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "\"/\\") {
 		return false
@@ -121,6 +130,8 @@ func validUploadName(field, name string) bool {
 	return strings.IndexFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
 }
 
+// FileForm builds a multipart body and its matching Content-Type header for a single
+// file and any additional form fields.
 func FileForm(fields url.Values, field, name string, content []byte, contentType string) ([]byte, string, error) {
 	if contentType == "" {
 		contentType = "application/octet-stream"
@@ -156,6 +167,8 @@ func FileForm(fields url.Values, field, name string, content []byte, contentType
 	return data.Bytes(), writer.FormDataContentType(), nil
 }
 
+// SubmitFile uploads a multipart form once and verifies the response even
+// when Botzone wraps it in HTML.
 func (c *Client) SubmitFile(
 	path string, fields url.Values, field, name string, data []byte, contentType string,
 ) (Object, error) {

@@ -12,6 +12,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// validExecutable checks execute permission and the platform's binary signature.
+// For scripts it requires an executable interpreter and a shebang without CR.
 func validExecutable(path string, header []byte) bool {
 	if unix.Access(path, unix.X_OK) != nil {
 		return false
@@ -37,8 +39,8 @@ func validExecutable(path string, header []byte) bool {
 	return bytes.HasPrefix(header, []byte("\x7fELF"))
 }
 
-// A new session gives the engine its own process group. The negative PID
-// addresses that whole group, including workers that outlive their parent.
+// startGroup starts a new session and returns a function that kills its process group.
+// The negative PID also targets workers that outlive their parent.
 func startGroup(cmd *exec.Cmd) (func(), error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {

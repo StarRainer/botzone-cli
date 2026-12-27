@@ -10,8 +10,8 @@ import (
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 )
 
-// Status checks local session sources without making a request. Only Identity
-// can tell whether Botzone accepts the credentials.
+// Status reports local session sources and can remove the saved session.
+// Use Identity to check whether Botzone accepts the credentials.
 func Status(client *bz.Client, logout bool) (bz.Object, error) {
 	path := client.SessionFile()
 	if logout {
@@ -36,6 +36,7 @@ func Status(client *bz.Client, logout bool) (bz.Object, error) {
 	return status, nil
 }
 
+// Identity verifies the active session online and returns the signed-in account ID.
 func Identity(client *bz.Client) (bz.Object, error) {
 	_, accountID, err := client.Listing("")
 	if err != nil {

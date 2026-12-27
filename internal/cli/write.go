@@ -6,6 +6,7 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/state"
 )
 
+// writeFlags adds account approval and optional recovery instructions.
 func writeFlags(cmd *cobra.Command, recoverable bool) {
 	if cmd.Long == "" {
 		cmd.Long = cmd.Short + "."
@@ -25,6 +26,7 @@ Use --reconcile without --apply to verify. Do not resubmit.`
 	}
 }
 
+// writeOptions validates the account, confirmation and recovery flags together.
 func writeOptions(cmd *cobra.Command, confirmation string) (state.WriteOptions, error) {
 	options := state.WriteOptions{
 		Apply:        value(cmd, "apply"),

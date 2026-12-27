@@ -6,6 +6,7 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/ladder"
 )
 
+// ladder registers public rankings, opponent queries and ranked play commands.
 func (a *app) ladder() {
 	ranks := group(a.root, "ladder", "Read rankings and manage ranked matches")
 	ranks.Long = `Read the public board without signing in. To play, find your BOT_ID with
@@ -41,6 +42,7 @@ using --accept-score-reset with --apply.`
 	a.challenge(ranks)
 }
 
+// board defaults to the top ten and otherwise requires both ends of a rank range.
 func (a *app) board(_ *cobra.Command, args []string) (any, error) {
 	start, end := 1, 10
 	switch len(args) {
@@ -60,6 +62,7 @@ func (a *app) board(_ *cobra.Command, args []string) (any, error) {
 	return ladder.Board(a.client, args[0], start, end)
 }
 
+// rankedBot routes status and history reads separately from membership changes.
 func (a *app) rankedBot(cmd *cobra.Command, args []string) (any, error) {
 	botID := args[0]
 	if err := validateID(botID); err != nil {

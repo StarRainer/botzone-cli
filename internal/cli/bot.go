@@ -6,6 +6,7 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/bot/query"
 )
 
+// bot registers Bot queries, releases, settings changes and recovery commands.
 func (a *app) bot() {
 	bots := group(a.root, "bot", "Manage Bots, versions, settings and source files")
 	bots.Long = `Sign in and run "botzone bot list" to find your BOT_ID. Use "versions"
@@ -70,6 +71,7 @@ Use all by itself to include every version.`
 	a.changes(bots)
 }
 
+// listBots applies game and name filters to a personal or public Bot list.
 func (a *app) listBots(cmd *cobra.Command, args []string) (any, error) {
 	if len(args) > 0 {
 		if err := validateID(args[0]); err != nil {
@@ -79,6 +81,7 @@ func (a *app) listBots(cmd *cobra.Command, args []string) (any, error) {
 	return query.List(a.client, arg(args, 0), value(cmd, "game"), value(cmd, "name"))
 }
 
+// queryBot validates the Bot ID before reading metadata or exporting source.
 func (a *app) queryBot(cmd *cobra.Command, args []string) (any, error) {
 	botID := args[0]
 	if err := validateID(botID); err != nil {

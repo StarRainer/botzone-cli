@@ -16,6 +16,7 @@ import (
 
 var playerCountRE = regexp.MustCompile(`^(\d+)(?:\s*-\s*(\d+))?$`)
 
+// catalog reads public game names, IDs and available player counts from Botzone.
 func catalog(client *bz.Client) ([]bz.Object, error) {
 	src, err := client.Public("/games")
 	if err != nil {
@@ -90,6 +91,7 @@ func Select(client *bz.Client, query string) (bz.Object, error) {
 	return resolve(games, query)
 }
 
+// Query lists the catalog or retrieves details, rules or judge source for one game.
 func Query(client *bz.Client, action, query string) (bz.Object, error) {
 	games, err := catalog(client)
 	if err != nil {
@@ -108,8 +110,8 @@ func Query(client *bz.Client, action, query string) (bz.Object, error) {
 	return details(client, game, action == "rules")
 }
 
-// A judge is the program Botzone uses to evaluate moves. Its source requires
-// an authenticated account even when the game page is public.
+// judgeSource verifies the session before reading the program that evaluates
+// moves. Botzone requires authentication even when the game page is public.
 func judgeSource(client *bz.Client, game bz.Object) (bz.Object, error) {
 	if _, err := auth.Identity(client); err != nil {
 		return nil, err
@@ -134,6 +136,7 @@ func judgeSource(client *bz.Client, game bz.Object) (bz.Object, error) {
 	return game.With(bz.Object{"source": bz.Site + path, "code": doc["message"]}), nil
 }
 
+// details verifies the game page and chooses rules from the wiki or the page itself.
 func details(client *bz.Client, game bz.Object, rules bool) (bz.Object, error) {
 	path := "/game/" + strings.ReplaceAll(url.QueryEscape(game.String("game")), "+", "%20")
 	html, err := client.Public(path)
@@ -196,6 +199,7 @@ func wikiTitles(game bz.Object) []string {
 	return names
 }
 
+// readWiki checks the final title after redirects before returning a link or rules.
 func readWiki(client *bz.Client, title string, allowedTitles []string, rules bool) (string, string, error) {
 	property := "displaytitle"
 	if rules {

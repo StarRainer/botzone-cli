@@ -26,6 +26,7 @@ type app struct {
 
 type handler func(*cobra.Command, []string) (any, error)
 
+// group adds a command that requires the user to select a subcommand.
 func group(root *cobra.Command, name, summary string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   name,
@@ -39,6 +40,7 @@ func group(root *cobra.Command, name, summary string) *cobra.Command {
 	return cmd
 }
 
+// command checks argument counts before running a handler and storing its result.
 func (a *app) command(parent *cobra.Command, use, summary string, min, max int, run handler) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   use,
@@ -55,6 +57,7 @@ func (a *app) command(parent *cobra.Command, use, summary string, min, max int, 
 	return cmd
 }
 
+// newApp builds a fresh command tree so flag values stay local to one invocation.
 func newApp(client *bz.Client, in *os.File, out, stderr io.Writer) *app {
 	root := &cobra.Command{
 		Use:   "botzone",
@@ -110,12 +113,14 @@ Never put passwords, cookies or keys in command arguments.`,
 	return a
 }
 
+// writeJSON emits one JSON value per line without escaping HTML characters.
 func writeJSON(w io.Writer, v any) error {
 	encoder := json.NewEncoder(w)
 	encoder.SetEscapeHTML(false)
 	return encoder.Encode(v)
 }
 
+// run routes results and diagnostics to separate streams and maps errors to exit codes.
 func (a *app) run(ctx context.Context, args []string) int {
 	root := a.root
 	root.SetArgs(args)

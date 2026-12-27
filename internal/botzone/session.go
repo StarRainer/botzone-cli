@@ -9,7 +9,8 @@ import (
 	"strings"
 )
 
-// A redirected profile can hide pending writes made in the original profile.
+// Persistent rejects redirected or non-absolute profile paths. A different profile
+// can hide pending writes from earlier commands.
 func (c *Client) Persistent() error {
 	if Redirected() {
 		return Issue(
@@ -25,8 +26,11 @@ func (c *Client) Persistent() error {
 	return nil
 }
 
+// SessionFile locates the platform-specific session file under the client's home.
 func (c *Client) SessionFile() string { return filepath.Join(c.Home, sessionName) }
 
+// privateDir optionally creates the directory and checks its type and
+// platform-specific access restrictions.
 func privateDir(path string, create bool) error {
 	if create {
 		if err := os.MkdirAll(path, 0700); err != nil {
@@ -43,6 +47,8 @@ func privateDir(path string, create bool) error {
 	return nil
 }
 
+// AccountDirectory prepares a separate state directory for each account and operation
+// group, checking every directory on the way.
 func (c *Client) AccountDirectory(scope, accountID string) (string, error) {
 	if err := c.Persistent(); err != nil {
 		return "", err
@@ -61,6 +67,8 @@ func (c *Client) AccountDirectory(scope, accountID string) (string, error) {
 	return directory, nil
 }
 
+// SaveProtected applies the platform's protection to the bytes before atomically
+// replacing the destination file.
 func SaveProtected(path string, raw []byte) error {
 	data, err := Protect(raw, false)
 	if err != nil {
@@ -69,8 +77,8 @@ func SaveProtected(path string, raw []byte) error {
 	return WriteAtomic(path, data, true)
 }
 
-// WriteAtomic stages the data in the destination directory. A hard link
-// publishes a new file only if the name is still free at the instant of linking.
+// WriteAtomic stages and syncs data in the destination directory. With replacement
+// disabled, a hard link publishes the file only if the name is still free.
 func WriteAtomic(path string, data []byte, replace bool) error {
 	folder := filepath.Dir(path)
 	if replace {
@@ -99,6 +107,8 @@ func WriteAtomic(path string, data []byte, replace bool) error {
 	return os.Rename(tempPath, path)
 }
 
+// ReadSecret checks the file's identity before and after opening it and limits the
+// stored size to 64 KiB before any decryption.
 func ReadSecret(path string) ([]byte, error) {
 	if err := privateDir(filepath.Dir(path), false); err != nil {
 		return nil, err
@@ -134,6 +144,8 @@ func ReadSecret(path string) ([]byte, error) {
 	return Protect(data, true)
 }
 
+// RemoveFile removes a regular file. A missing path is harmless, while a link or
+// directory fails validation.
 func RemoveFile(path string) error {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -148,6 +160,8 @@ func RemoveFile(path string) error {
 	return os.Remove(path)
 }
 
+// CheckCookie requires a bounded, printable ASCII cookie header containing an equals
+// sign. It does not check whether the session is active.
 func CheckCookie(value string) (string, error) {
 	const maxCookieSize = 16 << 10
 	nonPrintable := func(r rune) bool { return r < 32 || r > 126 }
@@ -157,8 +171,8 @@ func CheckCookie(value string) (string, error) {
 	return value, nil
 }
 
-// An explicit cookie takes precedence, even when invalid. Falling back to a
-// saved session could silently switch accounts.
+// Credentials tries the client cookie, then BOTZONE_COOKIE, then the saved session.
+// An invalid explicit value stops the lookup to avoid switching accounts.
 func (c *Client) Credentials() (string, error) {
 	if c.Cookie != "" {
 		return CheckCookie(c.Cookie)
@@ -202,6 +216,8 @@ func Account(html string) (string, error) {
 	return id, nil
 }
 
+// Listing fetches the signed-in user's Bot list and account ID. A nonempty expected
+// ID must match before the caller can use the list.
 func (c *Client) Listing(expected string) (string, string, error) {
 	html, err := c.Private("/mybots")
 	if err != nil {

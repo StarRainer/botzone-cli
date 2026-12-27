@@ -22,6 +22,8 @@ var countsRE = regexp.MustCompile(`^([0-9]+)\s*/\s*([0-9]+)$`)
 
 var pointsRE = regexp.MustCompile(`^-?[0-9]{1,9}(?:\.[0-9]+)?$`)
 
+// counts parses a displayed count and limit, reporting failure if either number is
+// missing or too large for an int.
 func counts(s string) (int, int, bool) {
 	m := countsRE.FindStringSubmatch(strings.TrimSpace(s))
 	if len(m) == 0 {
@@ -32,6 +34,8 @@ func counts(s string) (int, int, bool) {
 	return used, limit, usedErr == nil && limitErr == nil
 }
 
+// numeric accepts scores held as integers or JSON floating-point values and returns
+// NaN for unsupported types.
 func numeric(v any) float64 {
 	switch n := v.(type) {
 	case int:
@@ -42,7 +46,8 @@ func numeric(v any) float64 {
 	return math.NaN()
 }
 
-// Bind the checkbox, rank link and version badge to the same Bot.
+// rosterEntry binds the checkbox, rank link and version badge to one Bot.
+// It records the ID only after validating the score, version and selection state.
 func rosterEntry(row bz.Object, cells []string, me bz.Object, seen map[string]bool) (bz.Object, bool) {
 	id := row.String("bot_id")
 	self := id == me["bot_id"]
@@ -69,6 +74,8 @@ func rosterEntry(row bz.Object, cells []string, me bz.Object, seen map[string]bo
 	return row, true
 }
 
+// parseRoster checks the challenge form against the user's ranked Bot and returns
+// eligible opponents, remaining quota and any reason the form cannot be submitted.
 func parseRoster(src string, me bz.Object) (bz.Object, error) {
 	fail := bz.Invalid("Could not verify the manual challenge form. Check permissions, quota and page structure.")
 	var inForm, inTable, formClosed, haveHeader, canSubmit, inCell bool
@@ -295,6 +302,8 @@ func parseRoster(src string, me bz.Object) (bz.Object, error) {
 	}, nil
 }
 
+// requireActive requires the Bot's latest version to be enabled and on the ladder
+// before it can participate in a manual challenge.
 func requireActive(info bz.Object) error {
 	if info["ranked"] != true || info["disabled"] != false ||
 		info["ranked_version"] != info["version"] || info.Int("rank") <= 0 ||
@@ -304,6 +313,8 @@ func requireActive(info bz.Object) error {
 	return nil
 }
 
+// player resolves the account's Bot from an ID or game filter and requires a unique
+// match whose live rank and version agree with the listing.
 func player(c *bz.Client, src, accountID string, q Request) (bz.Object, error) {
 	bots, err := query.Inventory(src)
 	if err != nil {
@@ -360,6 +371,8 @@ func player(c *bz.Client, src, accountID string, q Request) (bz.Object, error) {
 	), nil
 }
 
+// choose selects an eligible opponent by ID or rank strategy, using live ranks to
+// break score ties. A nil result without an error means no candidate matched.
 func choose(c *bz.Client, me bz.Object, rows []bz.Object, choice string) (bz.Object, error) {
 	seenRanks := map[int]bool{me.Int("rank"): true}
 	candidate := func(row bz.Object) (bz.Object, error) {
@@ -439,6 +452,8 @@ func choose(c *bz.Client, me bz.Object, rows []bz.Object, choice string) (bz.Obj
 	return nil, nil
 }
 
+// opponents reads the current challenge form and optionally resolves a selection.
+// A challenge preview omits the full candidate list from its response.
 func opponents(c *bz.Client, src, accountID string, q Request) (bz.Object, error) {
 	me, err := player(c, src, accountID, q)
 	if err != nil {

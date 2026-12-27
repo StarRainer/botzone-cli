@@ -48,6 +48,8 @@ func DownloadSource(client *bz.Client, info, item bz.Object, private bool) ([]by
 	}), nil
 }
 
+// sourceText strips a leading UTF-8 byte order mark and rejects binary content that
+// should be saved to a file instead of printed or diffed.
 func sourceText(raw []byte) (string, error) {
 	if bytes.IndexByte(raw, 0) >= 0 || !utf8.Valid(raw) {
 		return "", bz.Invalid("Specify an output path for binary or compressed source. Files are not unpacked automatically.")
@@ -55,6 +57,8 @@ func sourceText(raw []byte) (string, error) {
 	return strings.TrimPrefix(string(raw), "\ufeff"), nil
 }
 
+// sourceLines normalizes line endings and supplies the newline-terminated lines
+// expected by the unified diff formatter.
 func sourceLines(text string) []string {
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	if text == "" {

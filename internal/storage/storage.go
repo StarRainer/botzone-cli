@@ -42,6 +42,7 @@ func RemotePath(s string) error {
 	return nil
 }
 
+// remoteSuffix adds a leading slash for non-root paths and leaves the root empty.
 func remoteSuffix(s string) string {
 	if s == "" {
 		return ""
@@ -49,10 +50,13 @@ func remoteSuffix(s string) string {
 	return "/" + s
 }
 
+// quotePath escapes a remote URL path while preserving its directory separators.
+// Spaces use percent encoding so a literal plus sign remains distinct.
 func quotePath(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(url.QueryEscape(s), "+", "%20"), "%2F", "/")
 }
 
+// at joins relative storage paths without normalizing their components.
 func at(dir, name string) string {
 	if dir == "" {
 		return name
@@ -60,6 +64,8 @@ func at(dir, name string) string {
 	return dir + remoteSuffix(name)
 }
 
+// splitRemote separates the final path component from its parent.
+// An empty parent denotes the storage root.
 func splitRemote(s string) (string, string) {
 	i := strings.LastIndex(s, "/")
 	if i < 0 {
@@ -74,8 +80,10 @@ type directory struct {
 	used, capacity int
 }
 
+// available returns unused capacity in bytes, clamped to zero when over quota.
 func (d directory) available() int { return max(0, d.capacity-d.used) }
 
+// info collects the directory entries and byte counts for a storage query.
 func (d directory) info() bz.Object {
 	return bz.Object{
 		"remote":          d.path,
@@ -86,6 +94,8 @@ func (d directory) info() bz.Object {
 	}
 }
 
+// addEntry accepts a unique immediate child of the requested directory.
+// It decodes the link before checking the path and records the entry type.
 func (d directory) addEntry(link, suffix string, folder bool) error {
 	path, err := url.PathUnescape(link)
 	name, ok := strings.CutPrefix(path, "/userfiles"+suffix+"/")
@@ -100,7 +110,8 @@ func (d directory) addEntry(link, suffix string, folder bool) error {
 	return nil
 }
 
-// A write requires a complete page whose delete controls agree with its links.
+// readDirectory checks the directory path and capacity against the returned page.
+// Strict mode also requires a complete page whose delete controls agree with its links.
 func readDirectory(c *bz.Client, path string, strict bool) (directory, error) {
 	d := directory{path: path, entries: map[string]string{}}
 	if path != "" {
@@ -188,6 +199,8 @@ func readDirectory(c *bz.Client, path string, strict bool) (directory, error) {
 	return d, nil
 }
 
+// fileBytes reads a remote file within the supplied byte limit.
+// Download mode rejects HTML unless the server marks it as an attachment.
 func fileBytes(c *bz.Client, remote string, limit int, download bool) ([]byte, error) {
 	if err := RemotePath(remote); err != nil {
 		return nil, err
@@ -211,7 +224,8 @@ func fileBytes(c *bz.Client, remote string, limit int, download bool) ([]byte, e
 	return response.Body, nil
 }
 
-// Once a parent is missing, every remaining component must also be created.
+// directoryPlan returns the root, target entries and missing paths in creation order.
+// Once a parent is missing, all remaining components must also be created.
 func directoryPlan(c *bz.Client, dir string) (directory, map[string]string, []string, error) {
 	root, err := readDirectory(c, "", true)
 	if err != nil {
@@ -243,6 +257,8 @@ func directoryPlan(c *bz.Client, dir string) (directory, map[string]string, []st
 	return root, entries, missing, nil
 }
 
+// makeDirs creates directories in order, rechecking each parent before writing.
+// It stops if any planned name has become occupied.
 func makeDirs(c *bz.Client, paths []string) error {
 	for _, path := range paths {
 		parent, name := splitRemote(path)
@@ -260,6 +276,7 @@ func makeDirs(c *bz.Client, paths []string) error {
 	return nil
 }
 
+// checkDestination rechecks the parent, free space and filename before upload.
 func checkDestination(c *bz.Client, dir, name string, size int) error {
 	d, err := readDirectory(c, dir, true)
 	if err != nil {
@@ -274,6 +291,8 @@ func checkDestination(c *bz.Client, dir, name string, size int) error {
 	return nil
 }
 
+// sendFile uploads ordered chunks under one identifier and checks the final reply.
+// Intermediate responses may be empty.
 func sendFile(c *bz.Client, dir, name string, data []byte) error {
 	// The upload protocol folds a short remainder into the final chunk.
 	chunks := max(1, len(data)/chunkSize)
@@ -319,6 +338,8 @@ func sendFile(c *bz.Client, dir, name string, data []byte) error {
 	return nil
 }
 
+// fileMatches compares a local file's byte count and SHA-256 with recorded metadata.
+// Read failures count as mismatches.
 func fileMatches(path string, meta bz.Object) bool {
 	file, err := os.Open(path)
 	if err != nil {
@@ -330,12 +351,17 @@ func fileMatches(path string, meta bz.Object) bool {
 	return err == nil && n == int64(meta.Int("bytes")) && hex.EncodeToString(h.Sum(nil)) == meta.String("sha256")
 }
 
+// overlaps reports whether the paths are equal or one contains the other.
+// A shared filename prefix alone does not count.
 func overlaps(a, b string) bool {
 	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
 
+// uploadKey derives a stable record filename from the remote path.
 func uploadKey(remote string) string { return fileio.Digest([]byte(remote))[:32] + ".json" }
 
+// storageJournals checks pending uploads and finds the account's target record.
+// An overlap blocks changes but still permits usage and verification requests.
 func storageJournals(dir, accountID string, q Request) (string, []bz.Object, error) {
 	paths, err := opstate.JournalPaths(dir)
 	if err != nil {
@@ -385,6 +411,8 @@ func storageJournals(dir, accountID string, q Request) (string, []bz.Object, err
 	return record, plans, nil
 }
 
+// destination resolves a rename within the original directory.
+// Other operations already supply the full target path.
 func (q Request) destination() string {
 	if q.Action == "rename" {
 		dir, _ := splitRemote(q.Remote)
@@ -393,6 +421,7 @@ func (q Request) destination() string {
 	return q.Target
 }
 
+// validatePaths checks remote paths and local file constraints before account lookup.
 func (q Request) validatePaths() error {
 	if q.Action != "usage" && (q.Action != "list" || q.Remote != "") {
 		if err := RemotePath(q.Remote); err != nil {
@@ -419,7 +448,8 @@ func (q Request) validatePaths() error {
 	return nil
 }
 
-// Run validates paths before inspecting the account or opening a preview.
+// Run validates paths and dispatches a storage request for one account.
+// It holds the account lock while handling previews and pending upload records.
 func Run(c *bz.Client, q Request) (bz.Object, error) {
 	if err := q.validatePaths(); err != nil {
 		return nil, err
@@ -531,6 +561,8 @@ func Run(c *bz.Client, q Request) (bz.Object, error) {
 	}), nil
 }
 
+// readStorage downloads to a new file or compares the remote and local digests.
+// Verification clears a pending upload only if its original digest also matches.
 func readStorage(c *bz.Client, q Request, record string, plans []bz.Object) (bz.Object, error) {
 	dir, name := splitRemote(q.Remote)
 	d, err := readDirectory(c, dir, false)
@@ -578,8 +610,8 @@ func readStorage(c *bz.Client, q Request, record string, plans []bz.Object) (bz.
 	return meta.With(bz.Object{"verified": true, "verification": "remote_sha256"}), nil
 }
 
-// Another upload may have created a prefix of the approved directories.
-// All other plan fields and the remaining suffix must still match.
+// sharedParents allows another upload to create a prefix of the planned directories.
+// The remaining suffix and all other plan fields must still match.
 func sharedParents(old, now bz.Object) bool {
 	approved := old.List("new_directories")
 	paths, ok := now["new_directories"].([]string)
@@ -596,6 +628,8 @@ func sharedParents(old, now bz.Object) bool {
 	return true
 }
 
+// upload previews or applies a file upload without replacing an existing file.
+// An identical destination is reused only after checking its contents.
 func upload(c *bz.Client, q Request, accountID, record string, preview *opstate.Preview) (bz.Object, error) {
 	dir, name := splitRemote(q.Remote)
 	root, entries, missing, err := directoryPlan(c, dir)
@@ -667,8 +701,8 @@ func upload(c *bz.Client, q Request, accountID, record string, preview *opstate.
 	}), nil
 }
 
-// Record the digest before sending the first chunk. Keep it until a fresh
-// download matches, so a lost response can be checked without resubmitting.
+// applyUpload records the digest before sending the first chunk.
+// It downloads the file to check the digest and keeps uncertain uploads on record.
 func applyUpload(c *bz.Client, q Request, record string, journal, meta bz.Object, missing []string, data []byte) error {
 	fail := func(stage string, err error) error {
 		return uploadError(q, record, journal, stage, err)
@@ -700,6 +734,9 @@ func applyUpload(c *bz.Client, q Request, record string, journal, meta bz.Object
 	return nil
 }
 
+// uploadError reports the failed stage and whether the file may have been sent.
+// Explicit upload rejection clears the record. Uncertain delivery requires
+// verification.
 func uploadError(q Request, record string, journal bz.Object, stage string, err error) error {
 	details := journal.With(bz.Object{
 		"phase":        stage,

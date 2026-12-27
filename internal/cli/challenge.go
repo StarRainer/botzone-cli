@@ -9,6 +9,7 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/ladder"
 )
 
+// challenge registers opponent lookup and the two forms of a ranked challenge.
 func (a *app) challenge(ranks *cobra.Command) {
 	opponents := a.command(ranks, "opponents [BOT_ID [TARGET]]",
 		"Check eligible opponents and quota without starting a match", 0, 2, a.selectOpponent)
@@ -37,6 +38,7 @@ checking the result with --reconcile.`
 	flagOnce(challenge.Flags(), "wait", "Wait 1 to 300 `SECONDS` for verification (default 60)")
 }
 
+// selectOpponent validates the target and requires its omission for recovery.
 func (a *app) selectOpponent(cmd *cobra.Command, args []string) (any, error) {
 	request := ladder.Request{
 		Action: cmd.Name(),

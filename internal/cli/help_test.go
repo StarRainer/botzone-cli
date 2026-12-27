@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// TestHelpGuidance checks that rendered help explains first steps and write risks.
 func TestHelpGuidance(t *testing.T) {
 	client := offlineClient(t)
 	for _, tc := range []struct {
@@ -44,6 +45,7 @@ func TestHelpGuidance(t *testing.T) {
 	}
 }
 
+// TestHelpExamples parses every help example without invoking a command handler.
 func TestHelpExamples(t *testing.T) {
 	client := offlineClient(t)
 	root := newApp(client, nil, io.Discard, io.Discard).root
@@ -92,6 +94,7 @@ func TestHelpExamples(t *testing.T) {
 	}
 }
 
+// TestHelpPrivacy checks that help never echoes secrets from arguments or settings.
 func TestHelpPrivacy(t *testing.T) {
 	client := offlineClient(t)
 	t.Setenv("BOTZONE_COOKIE", "sid=sentinel")

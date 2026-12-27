@@ -13,6 +13,7 @@ import (
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 )
 
+// auth registers local session management and online identity checks.
 func (a *app) auth() {
 	session := group(a.root, "auth", "Manage the Botzone session on this machine")
 	session.Long = `The CLI signs in separately from your browser. Check local settings with
@@ -49,6 +50,7 @@ Password input is hidden. Unset BOTZONE_COOKIE before signing in.
 The CLI saves the session locally after verifying the account.`
 }
 
+// login prompts for credentials only on a terminal and hides password input.
 func (a *app) login(cmd *cobra.Command, _ []string) (any, error) {
 	if err := a.client.Persistent(); err != nil {
 		return nil, err

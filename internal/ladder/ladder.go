@@ -26,6 +26,8 @@ type ladderTarget struct {
 	slot                       *opstate.Preview
 }
 
+// historyRows checks the signed-in owner's listing, Bot details and game before
+// returning rows from the private ladder history.
 func historyRows(c *bz.Client, botID, accountID string) ([]bz.Object, error) {
 	src, accountID, err := c.Listing(accountID)
 	if err != nil {
@@ -81,6 +83,8 @@ func History(c *bz.Client, botID string) (bz.Object, error) {
 	return history(c, botID, "")
 }
 
+// history deduplicates history by match ID and computes the outcome from the
+// requested Bot's seat. Conflicting copies of a row invalidate the result.
 func history(c *bz.Client, botID, accountID string) (bz.Object, error) {
 	rows, err := historyRows(c, botID, accountID)
 	if err != nil {
@@ -129,6 +133,9 @@ func history(c *bz.Client, botID, accountID string) (bz.Object, error) {
 	}, nil
 }
 
+// ladderCompatible compares the game, version and settings across previews.
+// A strategy may select a different opponent, but the same
+// opponent must keep its version.
 func ladderCompatible(a, b bz.Object) bool {
 	for _, k := range []string{"version_id", "version", "game_id", "simple_io", "persistent", "open_source"} {
 		if !bz.Same(a[k], b[k]) {
@@ -138,7 +145,8 @@ func ladderCompatible(a, b bz.Object) bool {
 	return a["opponent_id"] != b["opponent_id"] || a["opponent_version_id"] == b["opponent_version_id"]
 }
 
-// Keep both locks through verification so Bot changes cannot race a ladder write.
+// withLadder holds the Bot and ladder locks through verification so a competing Bot
+// change cannot invalidate the version being checked.
 func withLadder(c *bz.Client, q Request, fn func(ladderTarget) (bz.Object, error)) (bz.Object, error) {
 	if err := c.Persistent(); err != nil {
 		return nil, err
@@ -219,6 +227,8 @@ func withLadder(c *bz.Client, q Request, fn func(ladderTarget) (bz.Object, error
 	return fn(target)
 }
 
+// membership returns a stable approval plan and a display copy with the current
+// rank and score. Those values can change between preview and submission.
 func membership(c *bz.Client, src, accountID string, q Request) (bz.Object, bz.Object, error) {
 	bots, err := query.Inventory(src)
 	if err != nil {
@@ -267,6 +277,8 @@ func membership(c *bz.Client, src, accountID string, q Request) (bz.Object, bz.O
 	return plan, plan.Clone().With(bz.Subset(info, "rank", "score", "latest_on_ladder")), nil
 }
 
+// confirmSwitch clears the pending record only when the requested membership state is
+// visible for the original Bot version and settings.
 func confirmSwitch(c *bz.Client, target ladderTarget, q Request, plan bz.Object, path string) (bz.Object, error) {
 	if bz.Truth(plan["conflict"]) {
 		return nil, bz.Uncertain("The ladder receipt conflicts with the target. Verify manually. Do not resubmit.",
@@ -325,8 +337,9 @@ func Membership(c *bz.Client, q Request) (bz.Object, error) {
 	})
 }
 
-// The endpoint toggles membership. Recheck the plan, record it before sending,
-// and verify the resulting state instead of retrying an uncertain toggle.
+// applyMembership rechecks and records the approved change before toggling
+// membership. Repeating an uncertain toggle could undo a successful change, so
+// recovery only verifies the result.
 func applyMembership(c *bz.Client, target ladderTarget, q Request, plan bz.Object, previousScore any, path string) (bz.Object, error) {
 	src, _, err := c.Listing(target.accountID)
 	if err != nil {

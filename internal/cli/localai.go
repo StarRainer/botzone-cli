@@ -12,6 +12,7 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/localai"
 )
 
+// localAI registers key management and the command that starts a real match.
 func (a *app) localAI() {
 	local := group(a.root, "localai", "Check LocalAI keys or play a real match")
 	local.Long = `Start with "key status" for offline settings, then use "key check" to see
@@ -52,6 +53,7 @@ the existing match on Botzone before starting another.`
   botzone localai play Ataxx ./player json BOT_ID me`
 }
 
+// play checks the protocol and requires exactly one local seat before starting.
 func (a *app) play(cmd *cobra.Command, args []string) (any, error) {
 	game, engine, protocol, players := args[0], args[1], args[2], args[3:]
 	if protocol != "simple" && protocol != "json" {
@@ -71,6 +73,7 @@ func (a *app) play(cmd *cobra.Command, args []string) (any, error) {
 	return localai.Play(a.client, game, engine, protocol, players, a.promptKey, cmd.ErrOrStderr())
 }
 
+// localKey selects a key operation and validates any explicit account ID.
 func (a *app) localKey(_ *cobra.Command, args []string) (any, error) {
 	target := arg(args, 0)
 	if len(args) == 2 && target != "clear" {
@@ -94,6 +97,7 @@ func (a *app) localKey(_ *cobra.Command, args []string) (any, error) {
 	}
 }
 
+// promptKey hides terminal input and explains whether the key will be saved.
 func (a *app) promptKey(account string, save bool) (string, error) {
 	if a.input == nil || !term.IsTerminal(int(a.input.Fd())) {
 		return "", bz.Invalid(

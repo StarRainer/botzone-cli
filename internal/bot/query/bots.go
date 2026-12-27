@@ -9,6 +9,9 @@ import (
 	games "github.com/StarRainer/botzone-cli/internal/game"
 )
 
+// boolAttr decodes a literal boolean from an HTML attribute.
+// A missing or unfamiliar value stays unknown so it cannot be
+// mistaken for a disabled setting.
 func boolAttr(s string) any {
 	if s == "true" {
 		return true

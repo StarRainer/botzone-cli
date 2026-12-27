@@ -17,6 +17,8 @@ import (
 	games "github.com/StarRainer/botzone-cli/internal/game"
 )
 
+// lineup validates the player count and resolves each distinct Bot to one version.
+// Exactly one seat must belong to the local engine.
 func lineup(c *bz.Client, game bz.Object, players []string) ([]bz.Object, error) {
 	minimum, maximum := game.Int("min_players"), game.Int("max_players")
 	if minimum < 1 || maximum < minimum {
@@ -64,6 +66,8 @@ func lineup(c *bz.Client, game bz.Object, players []string) ([]bz.Object, error)
 	return seats, nil
 }
 
+// localResult checks the reported lineup and ranks players by their final scores.
+// An aborted match has no rank, and only two-player matches report a win, loss or draw.
 func localResult(seat, playerCount int, event localEvent) (bz.Object, error) {
 	if len(event.scores) == 0 {
 		return bz.Object{"result": "aborted", "scores": []float64{}, "rank": nil}, nil
@@ -93,8 +97,8 @@ func localResult(seat, playerCount int, event localEvent) (bz.Object, error) {
 	return bz.Object{"result": result, "rank": rank, "scores": event.scores}, nil
 }
 
-// After an uncertain delivery, equivalent JSON or simple I/O can represent
-// the same turn even when the spelling or whitespace has changed.
+// sameMove compares requests after an uncertain delivery.
+// It ignores JSON formatting or simple I/O spacing to detect repeated turns.
 func sameMove(previous, current string) bool {
 	if previous == current {
 		return true
@@ -116,8 +120,9 @@ type localRelay struct {
 	sleep    func(time.Duration) error
 }
 
-// A poll can submit a move and read the next turn in one request.
-// Keep the reply for a retry only if the transport knows it was never sent.
+// next waits for a new turn or final scores, sending the previous reply if present.
+// Only a confirmed pre-send failure permits another attempt with the same reply. After
+// uncertain delivery it polls without a reply and ignores the previous turn.
 func (r *localRelay) next(previous, reply string) (localEvent, error) {
 	var empty localEvent
 	uncertain := false
@@ -168,10 +173,15 @@ func (r *localRelay) next(previous, reply string) (localEvent, error) {
 }
 
 type localPlayer interface {
+	// Decide handles one turn and returns the response to send to Botzone.
 	Decide(context.Context, string) (string, error)
+
+	// Persistent reports whether the player requested another turn in the same process.
 	Persistent() bool
 }
 
+// relay forwards turns until the match ends or delivery can no longer be verified.
+// It measures time spent in the local player separately from polling delays.
 func (r *localRelay) relay(player localPlayer, seat, playerCount int) (bz.Object, error) {
 	var elapsed time.Duration
 	var previous, reply string

@@ -29,8 +29,8 @@ func ParseScore(s string) any {
 	return nil
 }
 
-// Public scores are compared with the JSON finish event. Normalize any
-// leading zeros in the HTML without rounding the score.
+// parseMatchScore normalizes redundant zeros in an HTML score while keeping the exact
+// decimal value for comparison with the replay's JSON finish event.
 func parseMatchScore(s string) any {
 	if !scoreRE.MatchString(s) {
 		return nil
@@ -213,8 +213,9 @@ func MatchTable(src string, ladder bool) ([]bz.Object, string, error) {
 	return rows, cursor, nil
 }
 
-// A ladder entry can initially contain just a replay link. Preserve the
-// missing fields until the platform provides a full row.
+// finishMatchRow converts a table row into match metadata and numbered seats.
+// A ladder entry can initially contain just a replay
+// link, so unknown fields stay unset.
 func finishMatchRow(row bz.Object, cells []string, ladder bool) error {
 	row["source"] = bz.Site + "/match/" + row.String("match_id")
 	players := Players(row)

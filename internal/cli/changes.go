@@ -6,6 +6,7 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/bot"
 )
 
+// changes registers Bot edits and deletions with preview and recovery options.
 func (a *app) changes(bots *cobra.Command) {
 	edit := a.command(bots, "edit BOT_ID FIELD VALUE [CONFIRMATION]",
 		"Preview a change to Bot settings or source visibility", 3, 4, a.changeBot)
@@ -33,6 +34,7 @@ only with --apply.`
 	writeFlags(remove, true)
 }
 
+// changeBot reads the confirmation after the Bot ID or the edit field and value.
 func (a *app) changeBot(cmd *cobra.Command, args []string) (any, error) {
 	if err := validateID(args[0]); err != nil {
 		return nil, err

@@ -38,9 +38,9 @@ var (
 	pauseSeconds    = regexp.MustCompile(`(?i)wait (?:for )?(?:another )?([0-9]{1,10}) seconds?`)
 )
 
-// Each poll covers multiple matches. Move entries occupy two lines each,
-// followed by one line per result. Validate both sections before returning
-// the event for this match.
+// parsePoll validates the response and extracts events for one match.
+// Moves use two lines each and results use one. Nil scores mean no result yet, while an
+// empty slice means an aborted match.
 func parsePoll(body, matchID string) (localEvent, error) {
 	var event localEvent
 	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
@@ -98,6 +98,8 @@ func parsePoll(body, matchID string) (localEvent, error) {
 	return event, nil
 }
 
+// localAccess classifies access failures, rate limits and uncertain delivery.
+// It uses the longer wait when a 403 or 429 supplies two different delays.
 func localAccess(status int, body string, delay any, matchID string) error {
 	info := bz.Object{"http_status": status}
 	phase := "create"
@@ -141,6 +143,8 @@ func localAccess(status int, body string, delay any, matchID string) error {
 	return nil
 }
 
+// newAPI binds the match API to an account and its URL-escaped key.
+// The default transport avoids reusing connections for requests with side effects.
 func newAPI(c *bz.Client, accountID, key string) *localAPI {
 	// The API uses GET for side effects. A fresh HTTP/1 connection prevents
 	// automatic retries on a reused connection. RoundTrip never follows redirects.
@@ -161,10 +165,13 @@ func newAPI(c *bz.Client, accountID, key string) *localAPI {
 	}
 }
 
+// printable checks for a nonempty value containing only printable ASCII.
 func printable(s string) bool {
 	return s != "" && strings.IndexFunc(s, func(r rune) bool { return r < 32 || r > 126 }) < 0
 }
 
+// request performs one LocalAI exchange without following redirects.
+// It distinguishes a known failure before sending from an unknown delivery outcome.
 func (api *localAPI) request(matchID string, headers http.Header) (string, error) {
 	action, timeout := "localai", 15*time.Second
 	if matchID == "" {
@@ -216,6 +223,8 @@ func (api *localAPI) request(matchID string, headers http.Header) (string, error
 	return body, nil
 }
 
+// create starts one match using the selected Bot versions and exactly one local seat.
+// An invalid or missing receipt after sending leaves creation unconfirmed.
 func (api *localAPI) create(game string, seats []bz.Object) (string, error) {
 	if !printable(game) || len(seats) < 2 {
 		return "", bz.Invalid("Invalid game or player count.")
@@ -249,6 +258,7 @@ func (api *localAPI) create(game string, seats []bz.Object) (string, error) {
 	return matchID, nil
 }
 
+// poll reads the current match event, optionally sending a reply in the same request.
 func (api *localAPI) poll(matchID, reply string) (localEvent, error) {
 	if !bz.ValidID(matchID) || (reply != "" && !printable(reply)) {
 		return localEvent{}, bz.Invalid("Invalid LocalAI request.")

@@ -15,11 +15,13 @@ import (
 
 type noNetwork struct{ t *testing.T }
 
+// RoundTrip fails the test on any unexpected HTTP request.
 func (n noNetwork) RoundTrip(*http.Request) (*http.Response, error) {
 	n.t.Fatal("unexpected request")
 	return nil, nil
 }
 
+// offlineClient isolates local state, clears credentials and rejects network access.
 func offlineClient(t *testing.T) *bz.Client {
 	t.Helper()
 	root := t.TempDir()
@@ -42,11 +44,13 @@ func offlineClient(t *testing.T) *bz.Client {
 	return c
 }
 
+// execute runs a command with a new offline client and captures both output streams.
 func execute(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	return executeClient(offlineClient(t), args...)
 }
 
+// executeClient returns the exit code, stdout and stderr for the supplied client.
 func executeClient(c *bz.Client, args ...string) (int, string, string) {
 	var out, stderr bytes.Buffer
 	a := newApp(c, nil, &out, &stderr)
@@ -54,6 +58,7 @@ func executeClient(c *bz.Client, args ...string) (int, string, string) {
 	return n, out.String(), stderr.String()
 }
 
+// TestOutput checks session reporting and prevents credential leaks in diagnostics.
 func TestOutput(t *testing.T) {
 	c := offlineClient(t)
 	t.Setenv("BOTZONE_COOKIE", "sid=secret")

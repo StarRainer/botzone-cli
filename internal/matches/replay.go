@@ -15,6 +15,8 @@ var matchIdentity = regexp.MustCompile(`(?m)^[ \t]*(?:(?:var|let|const)\s+)?matc
 
 var avatar = regexp.MustCompile(`^/avatar/([a-f0-9]{24})\.png$`)
 
+// replayField decodes the JSON value assigned to a known field without running page
+// scripts. Missing optional fields yield nil, while malformed values always fail.
 func replayField(html, name string, optional bool) (any, error) {
 	re := regexp.MustCompile(`(?m)^[ \t]*(?:(?:var|let|const)\s+)?` + name + `\s*=\s*`)
 	pos := re.FindStringIndex(html)
@@ -33,6 +35,8 @@ func replayField(html, name string, optional bool) (any, error) {
 	return v, nil
 }
 
+// validateLog checks that player actions refer to real seats and returns the judge's
+// final output only when the log ends with a finish command.
 func validateLog(log, people []any) (bz.Object, error) {
 	if len(log) == 0 || len(people) == 0 {
 		return nil, bz.Invalid("Could not read the replay.")
@@ -68,6 +72,9 @@ func validateLog(log, people []any) (bz.Object, error) {
 	return last, nil
 }
 
+// parseReplay reads both array and string encodings of the public game log.
+// It derives scores from the finish event and flags malformed
+// player IDs for later verification.
 func parseReplay(html, matchID string) (bz.Object, error) {
 	if ids := matchIdentity.FindStringSubmatch(html); len(ids) > 0 && ids[1] != matchID {
 		return nil, bz.Invalid("The replay does not match the requested match ID.")
@@ -133,6 +140,9 @@ func parseReplay(html, matchID string) (bz.Object, error) {
 	}, nil
 }
 
+// lookupMatch finds a replay's public metadata and caches the most recent page.
+// Conflicting rows for one ID invalidate the page rather than
+// silently selecting a player list.
 func lookupMatch(client *bz.Client, matchID string, cache map[string]bz.Object) (bz.Object, error) {
 	if cache[matchID] != nil {
 		return cache[matchID], nil
@@ -166,7 +176,9 @@ func lookupMatch(client *bz.Client, matchID string, cache map[string]bz.Object) 
 	return cache[matchID], nil
 }
 
-// Detail reads a finished replay and supplements it with public match metadata.
+// Detail reads a finished replay and adds public metadata where the seats agree.
+// When the listing is unavailable, the replay carries a warning unless the request
+// was rate limited.
 func Detail(client *bz.Client, matchID string, cache map[string]bz.Object) (bz.Object, error) {
 	if cache == nil {
 		cache = map[string]bz.Object{}

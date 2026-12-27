@@ -35,6 +35,7 @@ func Info(client *bz.Client, accountID string) (bz.Object, error) {
 	return parseProfile(src, accountID, path)
 }
 
+// parseProfile requires one complete card matching the account link and avatar.
 func parseProfile(src, accountID, path string) (bz.Object, error) {
 	var depth, cardCount, avatarCount, nameCount int
 	var level, created any
@@ -200,6 +201,7 @@ func Edit(client *bz.Client, field, value, apply string) (bz.Object, error) {
 	return verifyEdit(client, plan, err)
 }
 
+// editPlan compares the requested nickname or avatar digest with the public profile.
 func editPlan(client *bz.Client, accountID, field string, target any) (bz.Object, error) {
 	profile, err := Info(client, accountID)
 	if err != nil {
@@ -226,8 +228,7 @@ func editPlan(client *bz.Client, accountID, field string, target any) (bz.Object
 	}, nil
 }
 
-// A lost reply can follow a successful update. Check the public profile
-// without repeating the submission.
+// verifyEdit checks the public profile even after a lost reply without resubmitting.
 func verifyEdit(client *bz.Client, plan bz.Object, submitErr error) (bz.Object, error) {
 	acknowledged := submitErr == nil
 	failure := bz.Object{}

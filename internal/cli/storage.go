@@ -6,6 +6,7 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/storage"
 )
 
+// storage registers file operations and adds approval flags only for remote changes.
 func (a *app) storage() {
 	files := group(a.root, "storage", "Inspect account files and preview remote changes")
 	files.Long = `Sign in and run "botzone storage list" to see the root directory.
@@ -78,6 +79,7 @@ with --apply.`
 	}
 }
 
+// storageAction maps local and remote paths and validates remote destinations.
 func (a *app) storageAction(cmd *cobra.Command, args []string) (any, error) {
 	request := storage.Request{Action: cmd.Name(), Remote: arg(args, 0)}
 	var confirmation string

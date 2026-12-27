@@ -17,6 +17,8 @@ const pageSize = 30
 
 var rankLocation = regexp.MustCompile("^(/game/ranklist/[a-f0-9]{24})(?:[?]page=([0-9]{1,7}))?#([a-f0-9]{24})$")
 
+// rankPage extracts a zero-based page number only when the redirect points to the
+// requested leaderboard and names the expected Bot in its fragment.
 func rankPage(path, id, location string) (int, bool) {
 	m := rankLocation.FindStringSubmatch(strings.TrimPrefix(location, bz.Site))
 	if m == nil || m[1] != path || m[3] != id {
@@ -29,6 +31,8 @@ func rankPage(path, id, location string) (int, bool) {
 	return n, err == nil
 }
 
+// rankPath builds the public leaderboard path, omitting the
+// page parameter on the first page.
 func rankPath(path string, n int) string {
 	if n == 0 {
 		return path

@@ -13,15 +13,18 @@ import (
 
 type Attrs map[string]string
 
+// Has treats an attribute with an empty value as present.
 func (a Attrs) Has(key string) bool {
 	_, ok := a[key]
 	return ok
 }
 
+// Class matches one complete token in the element's whitespace-separated class list.
 func (a Attrs) Class(s string) bool { return slices.Contains(strings.Fields(a["class"]), s) }
 
-// Tokens keeps fragments and incomplete tags observable, including tables
-// without an enclosing document. No scripts or event attributes are executed.
+// Tokens visits HTML fragments in source order, including incomplete tables. End tags
+// begin with a slash and text has an empty tag. Scripts and event
+// attributes are never executed.
 func Tokens(src string, visit func(tag string, attrs Attrs, text string)) error {
 	tokenizer := html.NewTokenizer(strings.NewReader(src))
 	for {
@@ -57,6 +60,7 @@ func Key(s string) string {
 	return strings.Join(strings.Fields(cases.Fold().String(norm.NFKC.String(s))), "")
 }
 
+// IDAt returns the ID only when the link consists of prefix and one valid ID.
 func IDAt(link, prefix string) string {
 	if s, ok := strings.CutPrefix(link, prefix); ok && ValidID(s) {
 		return s
@@ -64,6 +68,7 @@ func IDAt(link, prefix string) string {
 	return ""
 }
 
+// Capture returns the first captured group or an empty string if absent.
 func Capture(re *regexp.Regexp, s string) string {
 	if v := re.FindStringSubmatch(s); len(v) > 1 {
 		return v[1]
@@ -81,6 +86,8 @@ type Row struct {
 	Cells, Props                               []string
 }
 
+// Prop returns the text of the first cell with the requested itemprop, or an empty
+// string if the row lacks that property.
 func (r Row) Prop(name string) string {
 	for i, p := range r.Props {
 		if p == name {
@@ -90,6 +97,8 @@ func (r Row) Prop(name string) string {
 	return ""
 }
 
+// Tables collects completed rows from HTML fragments, preserving cell order and the
+// IDs embedded in links and buttons.
 func Tables(src string) []Row {
 	rows := []Row{}
 	var row *Row

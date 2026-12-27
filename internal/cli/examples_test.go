@@ -13,8 +13,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// These vectors are the guide examples at CrystaSkills d0c8c48, with dummy
-// IDs. Exercise Cobra's real routing, flags and arity without invoking handlers.
+// TestOriginalExamples checks Cobra routing, flags and argument counts without
+// running handlers. The examples use dummy IDs and follow CrystaSkills d0c8c48.
 func TestOriginalExamples(t *testing.T) {
 	file, err := os.Open("testdata/commands.jsonl")
 	if err != nil {
@@ -85,6 +85,7 @@ func TestOriginalExamples(t *testing.T) {
 	}
 }
 
+// TestChallengeHelp checks that only recovery omits the opponent argument.
 func TestChallengeHelp(t *testing.T) {
 	n, out, err := execute(t, "ladder", "challenge", "--help")
 	if n != 0 || err != "" || !strings.Contains(out, "challenge BOT_ID TARGET") ||
@@ -93,6 +94,7 @@ func TestChallengeHelp(t *testing.T) {
 	}
 }
 
+// TestInvalidCommandsStayOffline checks exit codes before any HTTP request.
 func TestInvalidCommandsStayOffline(t *testing.T) {
 	id := strings.Repeat("a", 24)
 	for _, tc := range []struct {

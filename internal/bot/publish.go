@@ -17,6 +17,8 @@ import (
 	opstate "github.com/StarRainer/botzone-cli/internal/state"
 )
 
+// readSource reads one regular UTF-8 source file up to 4 MiB and rejects links, empty
+// text and embedded NUL bytes before a preview can be approved.
 func readSource(path string) ([]byte, error) {
 	st, err := os.Lstat(path)
 	if err != nil || !st.Mode().IsRegular() {
@@ -48,8 +50,8 @@ var checkOrder = []string{
 	"source",
 }
 
-// Check unresolved operations for each Bot with the requested name.
-// The caller holds the account lock.
+// checkPending checks for unresolved writes against the proposed name and each
+// existing Bot with that name. The caller holds the account lock.
 func checkPending(client *bz.Client, folder, accountID, gameID, name string, conflicts []string) error {
 	if err := ops.EnsureAvailable(folder, accountID, "", gameID, name, ""); err != nil {
 		return err
@@ -148,8 +150,9 @@ func Check(client *bz.Client, request Request) (bz.Object, error) {
 
 var fileExtension = regexp.MustCompile(`^\.[A-Za-z0-9_-]{1,16}$`)
 
-// New Bots use the selected form options. A new version inherits its Bot's
-// settings, so bind the preview to the current version and visibility.
+// releasePlan binds a submission to the account, source digest and expected version.
+// Creation uses the requested settings, while publishing
+// inherits the current Bot's settings.
 func releasePlan(client *bz.Client, target botTarget, request Request, data []byte) (bz.Object, error) {
 	form, err := parseControls(target.html)
 	if err != nil {
@@ -241,6 +244,9 @@ func releasePlan(client *bz.Client, target botTarget, request Request, data []by
 	}), nil
 }
 
+// submission builds the multipart body and its content type.
+// Only creation sends the game, compiler and switches because a new version uses the
+// existing Bot's configuration.
 func submission(plan bz.Object, data []byte) ([]byte, string, error) {
 	fields := url.Values{
 		"id":          {plan.String("bot_id")},
@@ -262,6 +268,8 @@ func submission(plan bz.Object, data []byte) ([]byte, string, error) {
 	return bz.FileForm(fields, "source", plan.String("filename"), data, "")
 }
 
+// reconcileBot checks a saved submission against the original arguments and verifies
+// its remote outcome. An ambiguous record across accounts requires an operation ID.
 func reconcileBot(client *bz.Client, target botTarget, request Request) (bz.Object, error) {
 	plan := target.state.Map("plan")
 	if request.Action == "create" &&
@@ -383,8 +391,9 @@ func Release(client *bz.Client, request Request) (bz.Object, error) {
 	})
 }
 
-// Persist the operation before sending any bytes. If the response is lost,
-// recovery can verify the original submission without making another one.
+// submitRelease saves a pending record before uploading the approved source.
+// A lost response leaves enough evidence to verify the release
+// without sending the file again.
 func submitRelease(client *bz.Client, target botTarget, plan bz.Object, data []byte) (bz.Object, error) {
 	body, kind, err := submission(plan, data)
 	if err != nil {

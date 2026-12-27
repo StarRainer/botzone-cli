@@ -18,6 +18,7 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
+// card builds a profile with a second name outside the account card.
 func card(accountID, name string) string {
 	return fmt.Sprintf(
 		`<div itemtype="https://schema.org/Person"><div>`+
@@ -28,6 +29,7 @@ func card(accountID, name string) string {
 	)
 }
 
+// TestProfile checks cookie-free reads and rejects ambiguous profile cards.
 func TestProfile(t *testing.T) {
 	src := card(testsite.Account, "原账号")
 	client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
@@ -56,6 +58,7 @@ func TestProfile(t *testing.T) {
 	}
 }
 
+// TestProfileUpdate checks stale previews and limits each change to one submission.
 func TestProfileUpdate(t *testing.T) {
 	for _, scenario := range []string{"normal", "nochange", "rejected", "changed", "timeout", "lost", "limited"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -139,6 +142,7 @@ func TestProfileUpdate(t *testing.T) {
 	}
 }
 
+// TestPicture checks PNG and JPEG dimensions and rejects truncated avatars.
 func TestPicture(t *testing.T) {
 	for _, ext := range []string{"png", "jpg"} {
 		var buf bytes.Buffer
@@ -162,6 +166,7 @@ func TestPicture(t *testing.T) {
 	}
 }
 
+// TestAvatarVerificationAfterLostReply requires exact image bytes without a receipt.
 func TestAvatarVerificationAfterLostReply(t *testing.T) {
 	var imageData bytes.Buffer
 	if err := png.Encode(&imageData, image.NewRGBA(image.Rect(0, 0, 5, 5))); err != nil {

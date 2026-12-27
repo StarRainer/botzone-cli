@@ -10,6 +10,8 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
+// TestPythonKeys checks fingerprints, creation keys and Unicode escapes against the
+// original Python representation.
 func TestPythonKeys(t *testing.T) {
 	got := fingerprint(JournalFormat, "profile", bz.Object{"test": "张工 <tag>", "v": false})
 	if got != "f3f0d01cf6191502d8d696f8fc7295518eeac6cd037b164d473ed4705cf2139f" {
@@ -23,6 +25,8 @@ func TestPythonKeys(t *testing.T) {
 	}
 }
 
+// TestStateProtection checks exclusive access, account isolation and preservation of
+// unrecognized pending records.
 func TestStateProtection(t *testing.T) {
 	client := testsite.Offline(t, nil)
 	dir, err := client.AccountDirectory("bot", testsite.Account)
@@ -59,6 +63,8 @@ func TestStateProtection(t *testing.T) {
 	}
 }
 
+// TestPreview checks task isolation, confirmation codes, single use, expiry and
+// rejection of changed plans.
 func TestPreview(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "x.json")
 	plan := bz.Object{"confirmation": "code", "confirmation_required": true, "target": 1}
@@ -113,6 +119,8 @@ func TestPreview(t *testing.T) {
 	}
 }
 
+// TestUnconfirmedValidation checks that a verification parse failure leaves write
+// delivery unknown while retaining the original command error.
 func TestUnconfirmedValidation(t *testing.T) {
 	err := bz.Invalid("Unable to parse the verification response.")
 	if bz.Report(err)["error_code"] != "VALIDATION_FAILED" || bz.ErrorInfo(err)["error_code"] != "WRITE_UNKNOWN" {
@@ -120,6 +128,8 @@ func TestUnconfirmedValidation(t *testing.T) {
 	}
 }
 
+// TestFormResponses checks explicit success flags, HTML-wrapped replies, rejection
+// privacy and unsafe upload names.
 func TestFormResponses(t *testing.T) {
 	for _, s := range []string{
 		`{"success":true}`,

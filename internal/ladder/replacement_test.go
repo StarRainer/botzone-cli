@@ -16,6 +16,8 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
+// TestOriginalSwitchCases checks all eight combinations of protocol, process mode and
+// visibility against the original form field fixtures.
 func TestOriginalSwitchCases(t *testing.T) {
 	data, e := os.ReadFile("testdata/bot_switches.json")
 	var cases struct{ Cases map[string]map[string]string }
@@ -39,8 +41,9 @@ func TestOriginalSwitchCases(t *testing.T) {
 	}
 }
 
-// Simulate an old ranked Bot, a replacement with ignored runtime settings,
-// and lost responses to both repair and ranking. Every step reads disk state.
+// TestPrivateReplacement replaces an old ranked Bot with a private Bot whose runtime
+// settings were ignored. Each step reloads the saved records to recover from lost
+// repair and ranking responses.
 func TestPrivateReplacement(t *testing.T) {
 	s, c := rankSite(t)
 	s.ID = testsite.Other
@@ -142,6 +145,8 @@ func TestPrivateReplacement(t *testing.T) {
 	}
 }
 
+// newBot prepares a private replacement with simple I/O and persistent mode enabled
+// so the test can detect ignored switches.
 func newBot(t *testing.T) botapi.Request {
 	path := filepath.Join(t.TempDir(), "submission.rs")
 	if e := os.WriteFile(path, []byte("fn main() {}\n"), 0600); e != nil {

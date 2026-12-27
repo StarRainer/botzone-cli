@@ -10,6 +10,9 @@ import (
 	opstate "github.com/StarRainer/botzone-cli/internal/state"
 )
 
+// facts collects the saved verification evidence for the caller.
+// A Bot ID observed on the platform takes precedence
+// over the original plan or receipt.
 func (target botTarget) facts() bz.Object {
 	plan := target.state.Map("plan")
 	out := bz.Subset(target.state, "operation_id", "version_id", "created",
@@ -24,6 +27,8 @@ func (target botTarget) facts() bz.Object {
 	return out
 }
 
+// record persists the current phase, outcome and repair eligibility so a later
+// invocation can resume verification.
 func (target botTarget) record(status, code, phase string, repairable bool) error {
 	target.state.With(bz.Object{
 		"status":     status,
@@ -34,6 +39,8 @@ func (target botTarget) record(status, code, phase string, repairable bool) erro
 	return opstate.Persist(target.path, target.state)
 }
 
+// uncertain invalidates the preview and records an unresolved write.
+// It returns the verification command and preserves any rate limit instructions.
 func (target botTarget) uncertain(cause error, phase string) error {
 	details := bz.ErrorInfo(cause)
 	code := details.String("error_code")
@@ -53,6 +60,8 @@ func (target botTarget) uncertain(cause error, phase string) error {
 	}, target.facts())
 }
 
+// stop saves a verification failure and directs the caller to repair or reconcile the
+// original operation. Only a repairable mismatch can retain its repair preview.
 func (target botTarget) stop(code, msg, status string, repairable bool) error {
 	if !repairable {
 		if err := opstate.Invalidate(target.path); err != nil {
@@ -79,6 +88,8 @@ func (target botTarget) stop(code, msg, status string, repairable bool) error {
 	}, target.facts())
 }
 
+// checkVisibility flags a public listing or detail page when the approved plan
+// required private source.
 func checkVisibility(row bz.Object, private bool) error {
 	if private && row["open_source"] == true {
 		return bz.Uncertain(
@@ -95,8 +106,9 @@ func checkVisibility(row bz.Object, private bool) error {
 	return nil
 }
 
-// A successful response alone cannot identify the new version. Compare the
-// listing, version history and downloaded source digest with the saved plan.
+// observe compares the account listing, version history and downloaded source digest
+// with the saved plan. The submission receipt alone cannot
+// identify the new version reliably.
 func observe(client *bz.Client, target botTarget) (bz.Object, error) {
 	state := target.state
 	plan := state.Map("plan")
@@ -195,8 +207,9 @@ func observe(client *bz.Client, target botTarget) (bz.Object, error) {
 	return live, nil
 }
 
-// Only a new, unranked Bot can have its protocol or process mode repaired.
-// Never replay a settings change whose delivery is still uncertain.
+// canRepairSettings restricts repair to protocol and process mode changes on a newly
+// created, enabled, unranked Bot.
+// A previous repair still awaiting verification blocks another write.
 func canRepairSettings(state, live, differences bz.Object) bool {
 	if state.Map("plan")["action"] != "create" ||
 		state["repair_status"] == "sending" ||
@@ -213,8 +226,9 @@ func canRepairSettings(state, live, differences bz.Object) bool {
 	return true
 }
 
-// Keep source verification separate from settings verification. A settings
-// mismatch may be repairable without uploading another version.
+// verifyRelease checks the source and settings independently.
+// A verified upload with different runtime settings may be repairable without
+// publishing another version.
 func verifyRelease(client *bz.Client, target botTarget, repair bool) (bz.Object, error) {
 	state := target.state
 	previous := state.Map("differences")
@@ -272,6 +286,9 @@ func verifyRelease(client *bz.Client, target botTarget, repair bool) (bz.Object,
 	return live, nil
 }
 
+// finish clears the approval and pending record after verification.
+// The receipt leaves compilation and runtime status
+// unknown because neither was tested.
 func (target botTarget) finish(live bz.Object) (bz.Object, error) {
 	p := target.state.Map("plan")
 	if target.state["repair_status"] == "sending" || target.state["repair_status"] == "submitted" {
@@ -298,6 +315,8 @@ func (target botTarget) finish(live bz.Object) (bz.Object, error) {
 	return r, nil
 }
 
+// confirmRelease removes the pending record only after the submitted source and
+// settings have both been verified.
 func confirmRelease(client *bz.Client, target botTarget) (bz.Object, error) {
 	live, err := verifyRelease(client, target, false)
 	if err != nil {
@@ -306,6 +325,8 @@ func confirmRelease(client *bz.Client, target botTarget) (bz.Object, error) {
 	return target.finish(live)
 }
 
+// repairPlan builds a correction for the protocol and process mode while preserving
+// the live description and source visibility.
 func repairPlan(client *bz.Client, target botTarget, live bz.Object) (bz.Object, error) {
 	p := target.state.Map("plan")
 	if err := ops.CheckTarget(client, target.dir, p, target.path, live.String("bot_id")); err != nil {
@@ -327,6 +348,9 @@ func repairPlan(client *bz.Client, target botTarget, live bz.Object) (bz.Object,
 	}), nil
 }
 
+// repair previews or applies a settings correction after rechecking the remote
+// differences. If the settings already match, it resolves the
+// pending record without another write.
 func repair(client *bz.Client, target botTarget, request Request) (bz.Object, error) {
 	state := target.state
 	slot, err := opstate.NewPreview(target.path, target.accountID, "repair", request.OperationID)

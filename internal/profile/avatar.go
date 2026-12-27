@@ -28,6 +28,7 @@ func imageSize(data []byte) (string, int, int, error) {
 	return "", 0, 0, bz.Invalid("Provide a square PNG or JPEG image.")
 }
 
+// pngSize checks chunk lengths and CRCs and requires image data before the end chunk.
 func pngSize(data []byte) (int, int, bool) {
 	// Each chunk after the signature has a length, type, payload and CRC.
 	// The checksum covers the type and payload only.
@@ -58,6 +59,7 @@ func pngSize(data []byte) (int, int, bool) {
 	return 0, 0, false
 }
 
+// jpegSize reads frame dimensions and requires data after the scan header.
 func jpegSize(data []byte) (int, int, bool) {
 	width, height := -1, -1
 	for pos := 2; pos+4 <= len(data) && data[pos] == 0xff; {
@@ -88,6 +90,7 @@ func jpegSize(data []byte) (int, int, bool) {
 	return 0, 0, false
 }
 
+// picture validates a square avatar and returns its metadata and upload bytes.
 func picture(path string) (bz.Object, []byte, error) {
 	data, err := fileio.ReadLocal(path, bz.PageLimit)
 	if err != nil {
@@ -109,6 +112,7 @@ func picture(path string) (bz.Object, []byte, error) {
 	return metadata, data, nil
 }
 
+// avatarHash fetches a fresh public avatar and hashes its validated image bytes.
 func avatarHash(client *bz.Client, accountID string) (string, error) {
 	// Ask for a fresh copy so a cached avatar cannot confirm a change.
 	path := fmt.Sprintf("/avatar/%s.png?large=true&v=%d", accountID, time.Now().UnixNano())

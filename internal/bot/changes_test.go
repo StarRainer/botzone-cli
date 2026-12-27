@@ -10,6 +10,8 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
+// TestChangeSettings checks that previews send no writes, sensitive changes need a
+// confirmation code and applying an unchanged setting sends no second request.
 func TestChangeSettings(t *testing.T) {
 	for _, field := range []string{"description", "visibility", "protocol", "persistent", "delete"} {
 		t.Run(field, func(t *testing.T) {
@@ -50,6 +52,8 @@ func TestChangeSettings(t *testing.T) {
 	}
 }
 
+// TestBotChangeRecovery simulates a lost edit or deletion response and verifies that
+// reconciliation finishes with just one submission.
 func TestBotChangeRecovery(t *testing.T) {
 	for _, action := range []string{"edit", "delete"} {
 		s, c := testsite.Bots(t)
@@ -83,6 +87,8 @@ func TestBotChangeRecovery(t *testing.T) {
 	}
 }
 
+// TestBotChangeGuards checks that a stale preview, ambiguous ownership or incomplete
+// form controls prevent a write.
 func TestBotChangeGuards(t *testing.T) {
 	for _, kind := range []string{"missing-control", "stale", "version", "public", "owner", "pending", "disabled", "ambiguous", "inactive"} {
 		s, c := testsite.Bots(t)

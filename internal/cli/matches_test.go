@@ -12,6 +12,7 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
+// TestPublicReplayWalkthrough saves a finished match and checks its players and log.
 func TestPublicReplayWalkthrough(t *testing.T) {
 	t.Chdir(t.TempDir())
 	client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
@@ -64,6 +65,7 @@ func TestPublicReplayWalkthrough(t *testing.T) {
 	}
 }
 
+// TestMatchesUsage checks that usage errors agree on stdout and stderr.
 func TestMatchesUsage(t *testing.T) {
 	bot := strings.Repeat("a", 24)
 	for _, args := range []string{

@@ -29,6 +29,7 @@ type BotSite struct {
 	Extra                                       func(*http.Request) (*http.Response, error)
 }
 
+// listing renders the owner's current Bots and the forms used to manage them.
 func (s *BotSite) listing() string {
 	row := ""
 	if len(s.Versions) > 0 && !s.deleted {
@@ -61,6 +62,7 @@ func (s *BotSite) listing() string {
 	return data
 }
 
+// Detail returns the simulated Bot's settings, owner and version history.
 func (s *BotSite) Detail() bz.Object {
 	items := []bz.Object{}
 	for _, id := range s.Versions {
@@ -83,6 +85,7 @@ func (s *BotSite) Detail() bz.Object {
 	}
 }
 
+// Bots returns a mutable test site and a client that sends requests only to it.
 func Bots(t *testing.T) (*BotSite, *bz.Client) {
 	t.Helper()
 	s := &BotSite{
@@ -175,6 +178,7 @@ func Bots(t *testing.T) (*BotSite, *bz.Client) {
 	return s, c
 }
 
+// Encode serializes a test response and panics if the fixture cannot be encoded.
 func Encode(v any) string {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -183,6 +187,7 @@ func Encode(v any) string {
 	return string(b)
 }
 
+// BotDoc returns a public ranked Bot with two versions in a successful response.
 func BotDoc() bz.Object {
 	return bz.Object{
 		"success": true,
@@ -207,6 +212,7 @@ func BotDoc() bz.Object {
 	}
 }
 
+// SourceResponse attaches a Rust source file named for its version ID.
 func SourceResponse(versionID, text string) *http.Response {
 	r := Response(200, text)
 	r.Header.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s.rs", versionID))

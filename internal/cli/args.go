@@ -11,12 +11,13 @@ import (
 
 type usageError string
 
+// Error returns the message that can be shown directly to the user.
 func (e usageError) Error() string { return string(e) }
 
 // Usage marks an argument error whose message is safe to print verbatim.
 func Usage(message string) error { return usageError(message) }
 
-// Reject repeated flags instead of silently using the last account or filter.
+// flagOnce rejects repeated options so a later value cannot override the first.
 func flagOnce(flags *pflag.FlagSet, name, usage string) {
 	flags.Var(&singleValue{}, name, usage)
 }
@@ -26,9 +27,13 @@ type singleValue struct {
 	val string
 }
 
-func (v *singleValue) Type() string   { return "value" }
+// Type supplies pflag's default name for the option argument.
+func (v *singleValue) Type() string { return "value" }
+
+// String returns the supplied argument or an empty string before the first use.
 func (v *singleValue) String() string { return v.val }
 
+// Set accepts one argument and rejects duplicates, even if the values match.
 func (v *singleValue) Set(s string) error {
 	if v.set {
 		return Usage("Specify this option only once.")
@@ -38,6 +43,7 @@ func (v *singleValue) Set(s string) error {
 	return nil
 }
 
+// value reads an option as text and returns an empty string for an unknown flag.
 func value(cmd *cobra.Command, key string) string {
 	if flag := cmd.Flags().Lookup(key); flag != nil {
 		return flag.Value.String()
@@ -45,10 +51,12 @@ func value(cmd *cobra.Command, key string) string {
 	return ""
 }
 
+// enabled treats a missing boolean option as false.
 func enabled(cmd *cobra.Command, key string) bool {
 	return value(cmd, key) == "true"
 }
 
+// arg returns an empty string when the optional argument was omitted.
 func arg(args []string, index int) string {
 	if index < len(args) {
 		return args[index]
@@ -56,6 +64,7 @@ func arg(args []string, index int) string {
 	return ""
 }
 
+// positive rejects invalid or nonpositive counts, ranks and wait times.
 func positive(s string) (int, error) {
 	n, err := strconv.Atoi(s)
 	if err != nil || n <= 0 {
@@ -64,6 +73,7 @@ func positive(s string) (int, error) {
 	return n, nil
 }
 
+// validateID requires a full Botzone ID and never echoes an invalid argument.
 func validateID(s string) error {
 	if !bz.ValidID(s) {
 		return Usage("Enter the full ID (24 lowercase hexadecimal characters).")

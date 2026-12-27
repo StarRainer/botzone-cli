@@ -21,6 +21,7 @@ type conversation struct {
 	saved                map[string]any
 }
 
+// newConversation selects the engine protocol and any game-specific coordinate keys.
 func newConversation(game, protocol string) *conversation {
 	c := &conversation{engineJSON: protocol == "json", responses: []any{}}
 	switch game {
@@ -32,8 +33,8 @@ func newConversation(game, protocol string) *conversation {
 	return c
 }
 
-// LocalAI carries replies in HTTP headers. Escape non-ASCII runes, including
-// both halves of a UTF-16 surrogate pair, without changing their JSON value.
+// compact encodes one line of JSON suitable for a LocalAI request header.
+// It escapes non-ASCII runes, including both halves of UTF-16 surrogate pairs.
 func compact(value any) string {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -54,6 +55,7 @@ func compact(value any) string {
 	return out.String()
 }
 
+// decode accepts one complete JSON value and preserves number text for conversion.
 func decode(raw string) (any, bool) {
 	if !json.Valid([]byte(raw)) {
 		return nil, false
@@ -65,6 +67,8 @@ func decode(raw string) (any, bool) {
 	return value, err == nil
 }
 
+// coordinates converts moves between ordered integers and named JSON fields.
+// The game determines the order and number of coordinates.
 func (c *conversation) coordinates(v any, toJSON bool) (any, error) {
 	bad := fmt.Errorf("Expected %d integer coordinates.", len(c.coordinateKeys))
 	if toJSON {
@@ -105,6 +109,8 @@ func (c *conversation) coordinates(v any, toJSON bool) (any, error) {
 	return strings.Join(values, " "), nil
 }
 
+// receive translates a Botzone request into input for the local engine.
+// Only a fresh process gets the history and saved state with its request.
 func (c *conversation) receive(raw string, continuing bool) (string, error) {
 	var request any = raw
 	c.wireJSON = false
@@ -163,6 +169,8 @@ func (c *conversation) receive(raw string, continuing bool) (string, error) {
 	return strings.Join(append(lines, text, data, globalData, ""), "\n"), nil
 }
 
+// reply records the engine's response before converting it to Botzone's format.
+// It saves state for restarts and enforces the printable ASCII header limit.
 func (c *conversation) reply(lines []string, persistent bool) (string, error) {
 	if len(lines) == 0 || strings.TrimSpace(lines[0]) == "" {
 		return "", errors.New("The local engine returned no response.")

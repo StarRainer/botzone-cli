@@ -10,6 +10,7 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
+// localEnv unsets the LocalAI account and key overrides for the duration of a test.
 func localEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{"BOTZONE_USER_ID", localKeyEnv} {
@@ -20,6 +21,8 @@ func localEnv(t *testing.T) {
 	}
 }
 
+// TestOnlineKey checks single decoding and rejects ambiguous or misdirected URLs.
+// It also checks that an account mismatch blocks key lookup and removal.
 func TestOnlineKey(t *testing.T) {
 	localEnv(t)
 	link := "/api/" + testsite.Account + "/ab%252F%2B/localai"
@@ -67,6 +70,8 @@ func TestOnlineKey(t *testing.T) {
 	}
 }
 
+// TestSavedKeys checks account binding, key precedence and invalid local state.
+// Renaming a saved key must not transfer it to another account.
 func TestSavedKeys(t *testing.T) {
 	localEnv(t)
 	c := testsite.Offline(t, nil)

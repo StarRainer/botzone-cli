@@ -6,6 +6,7 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/game"
 )
 
+// game registers catalog, rules and judge queries with their required arguments.
 func (a *app) game() {
 	games := group(a.root, "game", "Look up games, rules, examples and judge source")
 	games.Long = `Use list to find the full Chinese name, English name or game ID for GAME.
@@ -32,6 +33,7 @@ and may be restricted.`
 	}
 }
 
+// queryGame passes a game selector for individual queries and none for the catalog.
 func (a *app) queryGame(cmd *cobra.Command, args []string) (any, error) {
 	return game.Query(a.client, cmd.Name(), arg(args, 0))
 }

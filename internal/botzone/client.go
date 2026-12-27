@@ -36,6 +36,8 @@ type Client struct {
 	lastPrivate time.Time
 }
 
+// NewClient creates a client for one command. It spaces requests by default and
+// returns redirects to the caller for validation.
 func NewClient(ctx context.Context) *Client {
 	return &Client{
 		Ctx:  ctx,
@@ -50,6 +52,7 @@ func NewClient(ctx context.Context) *Client {
 	}
 }
 
+// waitForDelay returns early with the context error on cancellation.
 func waitForDelay(ctx context.Context, delay time.Duration) error {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
@@ -61,6 +64,7 @@ func waitForDelay(ctx context.Context, delay time.Duration) error {
 	}
 }
 
+// Sleep uses the client's wait hook so tests can skip real delays.
 func (c *Client) Sleep(delay time.Duration) error {
 	return c.Wait(c.Ctx, delay)
 }
@@ -93,6 +97,8 @@ func RetryAfter(header http.Header) any {
 	return nil
 }
 
+// RateLimited reports the HTTP status and retry delay without
+// exposing the response body.
 func RateLimited(header http.Header, phase string, status int) *Problem {
 	after := RetryAfter(header)
 	message := fmt.Sprintf("Botzone rate limit reached (HTTP %d). Pause requests.", status)
@@ -102,8 +108,8 @@ func RateLimited(header http.Header, phase string, status int) *Problem {
 	return Issue("RATE_LIMITED", phase, message, Object{"http_status": status, "retry_after": after})
 }
 
-// ReadBounded closes the response and rejects partial content even when the
-// server successfully returned every byte of the requested range.
+// ReadBounded closes the body and rejects oversized or incomplete responses. Even a
+// fully delivered byte range cannot stand in for the whole file.
 func ReadBounded(resp *http.Response, limit int64) ([]byte, error) {
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
@@ -120,6 +126,8 @@ func ReadBounded(resp *http.Response, limit int64) ([]byte, error) {
 	return data, nil
 }
 
+// matchesContentLength checks the byte count against both the transport and the
+// response header. Multiple Content-Length values are ambiguous.
 func matchesContentLength(resp *http.Response, size int) bool {
 	if resp.ContentLength > 0 && resp.ContentLength != int64(size) {
 		return false
@@ -137,8 +145,11 @@ func matchesContentLength(resp *http.Response, size int) bool {
 	}
 }
 
+// isPrivate treats login as private even before a session cookie exists.
 func (r Request) isPrivate() bool { return r.Private || r.Login }
 
+// validTarget restricts credentials and writes to the main site. The
+// wiki accepts only public reads.
 func (r Request) validTarget() bool {
 	if !strings.HasPrefix(r.Path, "/") || strings.HasPrefix(r.Path, "//") || strings.ContainsAny(r.Path, "#\\\n\r") {
 		return false
@@ -209,6 +220,8 @@ func (c *Client) Exchange(request Request) (Response, error) {
 	}
 }
 
+// httpRequest builds a request for one attempt. For submissions it sets the form
+// headers and disables automatic body replay.
 func (r Request) httpRequest(ctx context.Context, cookie string) (*http.Request, error) {
 	method := http.MethodGet
 	if r.Data != nil {
@@ -237,6 +250,8 @@ func (r Request) httpRequest(ctx context.Context, cookie string) (*http.Request,
 	return req, nil
 }
 
+// exchangeOnce runs one timed request. The final boolean marks a transient failure
+// that Exchange may retry for a read.
 func (c *Client) exchangeOnce(request Request, cookie string, attempt int) (Response, error, bool) {
 	timeout := 20 * time.Second
 	if request.isPrivate() {
@@ -278,6 +293,8 @@ func (c *Client) exchangeOnce(request Request, cookie string, attempt int) (Resp
 	return Response{}, request.failure(code, message, nil, attempt), true
 }
 
+// statusError classifies a non-success response and indicates whether a read can be
+// retried. A server-specified delay stops automatic retries.
 func (r Request) statusError(resp *http.Response, attempt int) (Response, error, bool) {
 	status := resp.StatusCode
 	phase := "read"
@@ -307,6 +324,8 @@ func (r Request) statusError(resp *http.Response, attempt int) (Response, error,
 	return Response{}, r.failure("HTTP_ERROR", message, info, attempt), retry
 }
 
+// failure reports the attempt count for a failed read. For a write it records the
+// cause while leaving the outcome unconfirmed.
 func (r Request) failure(code, message string, info Object, attempt int) *Problem {
 	if r.Data != nil {
 		return Uncertain(message+". The write outcome is unknown. Do not resubmit.", info, Object{"cause_code": code})
@@ -314,11 +333,13 @@ func (r Request) failure(code, message string, info Object, attempt int) *Proble
 	return Issue(code, "read", message, info, Object{"attempts": attempt})
 }
 
+// Get fetches raw bytes, sending the session cookie only for private requests.
 func (c *Client) Get(path string, private bool) ([]byte, error) {
 	resp, err := c.Exchange(Request{Path: path, Private: private})
 	return resp.Body, err
 }
 
+// Page fetches a UTF-8 page and checks private responses for a login prompt.
 func (c *Client) Page(path string, private bool) (string, error) {
 	body, err := c.Get(path, private)
 	if err != nil {
@@ -327,6 +348,8 @@ func (c *Client) Page(path string, private bool) (string, error) {
 	return DecodePage(body, private)
 }
 
+// DecodePage rejects invalid UTF-8 and strips a leading byte order mark. A login form
+// without any Bot entries signals an expired private session.
 func DecodePage(body []byte, private bool) (string, error) {
 	if !utf8.Valid(body) {
 		return "", Invalid("Could not parse the Botzone page.")
@@ -338,10 +361,13 @@ func DecodePage(body []byte, private bool) (string, error) {
 	return html, nil
 }
 
+// Public reads a main-site page without sending the session cookie.
 func (c *Client) Public(path string) (string, error) { return c.Page(path, false) }
 
+// Private reads a page with the caller's session and reports expired logins.
 func (c *Client) Private(path string) (string, error) { return c.Page(path, true) }
 
+// Post sends an authenticated form once and returns the raw reply for verification.
 func (c *Client) Post(path string, data url.Values) ([]byte, error) {
 	resp, err := c.Exchange(Request{Path: path, Private: true, Data: []byte(data.Encode())})
 	return resp.Body, err

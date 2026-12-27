@@ -16,6 +16,8 @@ const sessionName = "botzone.dpapi"
 
 const KeySuffix = ".dpapi"
 
+// stateRoot locates the shared CrystaSkills directory under LOCALAPPDATA and returns
+// an empty path when the variable is unset.
 func stateRoot() string {
 	base := os.Getenv("LOCALAPPDATA")
 	if base == "" {
@@ -24,19 +26,25 @@ func stateRoot() string {
 	return base + "\\CrystaSkills"
 }
 
+// Redirected detects the Windows sandbox marker in LOCALAPPDATA so commands can avoid
+// losing sight of existing operation records.
 func Redirected() bool {
 	return strings.Contains(strings.ToLower(os.Getenv("LOCALAPPDATA")), "#!sandbox.")
 }
 
-// Windows uses per-user DPAPI protection. Reject known reparse points
-// so a credentials path cannot silently redirect through a junction.
+// ownerOnly rejects known Windows reparse points such as directory junctions.
+// Per-user DPAPI protects the stored contents.
 func ownerOnly(info os.FileInfo, dir bool) bool {
 	attr, ok := info.Sys().(*syscall.Win32FileAttributeData)
 	return !ok || attr.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0
 }
 
+// openPrivate opens the Windows file so ReadSecret can compare its identity with the
+// file inspected before opening.
 func openPrivate(path string) (*os.File, error) { return os.Open(path) }
 
+// Protect uses Windows DPAPI to encrypt or decrypt data for the current user
+// without displaying a prompt.
 func Protect(data []byte, decrypt bool) ([]byte, error) {
 	if len(data) == 0 {
 		return nil, Invalid("Empty protected data.")

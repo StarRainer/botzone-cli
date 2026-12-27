@@ -10,15 +10,18 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
+// gameDetails wraps test content in a game page with a ranking link and stray text.
 func gameDetails(body string) string {
 	return `<a href="/game/ranklist/` + testsite.Game + `">board</a>` +
 		`<div style="min-height:400px">` + body + `</div>outside`
 }
 
+// wikiTitle builds a rule link for testing wiki selection.
 func wikiTitle(s string) string {
 	return `<a href="http://wiki.botzone.org.cn/index.php?title=` + s + `">Wiki</a>`
 }
 
+// TestGameCatalog checks player ranges and rejects partial game names.
 func TestGameCatalog(t *testing.T) {
 	client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
 		if r.Header.Get("Cookie") != "" || r.URL.Path != "/games" {
@@ -43,6 +46,7 @@ func TestGameCatalog(t *testing.T) {
 	}
 }
 
+// TestWiki checks redirect targets, example formatting and fallback rules.
 func TestWiki(t *testing.T) {
 	final := "Amazons/zh-cn"
 	status := http.StatusOK
@@ -108,6 +112,7 @@ func TestWiki(t *testing.T) {
 	}
 }
 
+// TestGameJudge checks authenticated access and rejects unavailable or binary source.
 func TestGameJudge(t *testing.T) {
 	data := `{"success":true,"message":"code"}`
 	client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {

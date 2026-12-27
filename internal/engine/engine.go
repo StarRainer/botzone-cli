@@ -70,7 +70,7 @@ type process struct {
 	exit    error
 }
 
-// New prepares a match. The first call to Decide starts the executable.
+// New prepares a match and defers starting the executable until the first turn.
 func New(path, game, protocol string) *Engine {
 	return &Engine{path: path, chat: newConversation(game, protocol), timeout: 10 * time.Second}
 }
@@ -78,8 +78,8 @@ func New(path, game, protocol string) *Engine {
 // Persistent reports whether the engine requested another turn in the same process.
 func (e *Engine) Persistent() bool { return e.persistent }
 
-// Keep the user's runtime environment, excluding all Botzone settings. A
-// non-nil empty slice prevents exec.Cmd from inheriting the full environment.
+// engineEnvironment copies the environment without names prefixed by BOTZONE_.
+// Prefix matching ignores case. A nil slice would restore the full environment.
 func engineEnvironment() []string {
 	env := []string{}
 	for _, entry := range os.Environ() {
@@ -90,6 +90,7 @@ func engineEnvironment() []string {
 	return env
 }
 
+// start launches the engine with relay-owned pipes and waits for exit in the background.
 func (e *Engine) start() error {
 	cmd := exec.Command(e.path)
 	cmd.Env = engineEnvironment()
@@ -131,6 +132,7 @@ func (e *Engine) start() error {
 }
 
 // Close stops the process group and releases the relay's pipe handles.
+// It waits up to two seconds for the direct child to exit.
 func (e *Engine) Close() {
 	if p := e.process; p != nil {
 		e.process = nil
@@ -150,8 +152,9 @@ type turn struct {
 	err   error
 }
 
-// A newline-terminated marker ends a persistent turn. A clean exit instead
-// ends a one-shot turn, but cannot complete a turn that began in persistent mode.
+// exchange writes one turn and reads up to the per-turn output limit.
+// A newline-terminated marker requests another turn in the same process. A clean exit
+// ends a one-shot turn but fails a turn that began in persistent mode.
 func (p *process) exchange(ctx context.Context, input string, continuing bool) turn {
 	if _, err := io.WriteString(p.in, input); err != nil {
 		return turn{err: errProcess}
@@ -191,7 +194,8 @@ func (p *process) exchange(ctx context.Context, input string, continuing bool) t
 	}
 }
 
-// Decide sends one request and returns the response in Botzone's wire format.
+// Decide runs one turn and returns the reply in Botzone's wire format.
+// Cancellation or a timeout closes the engine to interrupt blocked pipe operations.
 func (e *Engine) Decide(ctx context.Context, request string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()

@@ -12,8 +12,8 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
-// Each invocation gets a fresh command tree and client. Only the test server
-// and the user's temporary on-disk records survive between commands.
+// commandResult checks exit status and decodes JSON using a fresh client copy.
+// Only the simulated site and temporary records persist between commands.
 func commandResult(t *testing.T, base *bz.Client, want int, args ...string) bz.Object {
 	t.Helper()
 	client := *base
@@ -31,6 +31,7 @@ func commandResult(t *testing.T, base *bz.Client, want int, args ...string) bz.O
 	return value
 }
 
+// recoverWrite runs the returned argument list to check an uncertain write.
 func recoverWrite(t *testing.T, c *bz.Client, failure bz.Object) bz.Object {
 	t.Helper()
 	next := failure.List("next_command")
@@ -48,6 +49,7 @@ func recoverWrite(t *testing.T, c *bz.Client, failure bz.Object) bz.Object {
 	return commandResult(t, c, 0, args...)
 }
 
+// TestBotWriteContract checks recovery after a lost reply and local source removal.
 func TestBotWriteContract(t *testing.T) {
 	site, c := testsite.Bots(t)
 	site.Lost["/mybots/create"] = true
@@ -82,6 +84,7 @@ func TestBotWriteContract(t *testing.T) {
 	}
 }
 
+// TestStorageWriteContract checks upload recovery for a file named like a flag.
 func TestStorageWriteContract(t *testing.T) {
 	const remote = "--help"
 	const payload = "offline upload"

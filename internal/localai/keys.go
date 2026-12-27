@@ -19,6 +19,7 @@ const localKeyEnv = "BOTZONE_LOCALAI_KEY"
 // KeyPrompt requests a key for one account, either to save or for one match.
 type KeyPrompt func(account string, save bool) (string, error)
 
+// targetAccount reads the optional BOTZONE_USER_ID and rejects an invalid override.
 func targetAccount() (string, error) {
 	id, set := os.LookupEnv("BOTZONE_USER_ID")
 	if set && !bz.ValidID(id) {
@@ -27,6 +28,7 @@ func targetAccount() (string, error) {
 	return id, nil
 }
 
+// keyPath builds the platform-specific key file path for one account.
 func keyPath(c *bz.Client, id string) string {
 	return filepath.Join(c.Home, "localai-"+id+bz.KeySuffix)
 }
@@ -58,6 +60,8 @@ func KeyStatus(c *bz.Client) (bz.Object, error) {
 	}, nil
 }
 
+// checkedKey validates a key of at most ten printable characters.
+// It rejects blank keys and keys consisting of one or two dots.
 func checkedKey(key string) (string, error) {
 	if !utf8.ValidString(key) || utf8.RuneCountInString(key) > 10 ||
 		strings.TrimSpace(key) == "" || key == "." || key == ".." ||
@@ -67,7 +71,8 @@ func checkedKey(key string) (string, error) {
 	return key, nil
 }
 
-// ConfigureKey saves or removes the local key for a single account.
+// ConfigureKey saves or removes one account's key without following file links.
+// An environment override blocks saving but still allows removing the local file.
 func ConfigureKey(c *bz.Client, accountID string, remove bool, prompt KeyPrompt) (bz.Object, error) {
 	if err := c.Persistent(); err != nil {
 		return nil, err
@@ -123,7 +128,8 @@ func ConfigureKey(c *bz.Client, accountID string, remove bool, prompt KeyPrompt)
 	}, nil
 }
 
-// Inspect the official form only. Never navigate to or display the connection URL.
+// onlineKey extracts one key from the expected account's LocalAI settings form.
+// It never follows or displays the connection URL.
 func onlineKey(accountID, src string) (string, error) {
 	tokenizer := html.NewTokenizer(strings.NewReader(src))
 	var links []string
@@ -174,12 +180,15 @@ func onlineKey(accountID, src string) (string, error) {
 	return checkedKey(key)
 }
 
-// An inaccessible file must not silently fall back to a different account or key.
+// existsOrUnsafe reports whether a file exists or its absence cannot be confirmed.
+// An inaccessible file must not cause a fallback to a different account or key.
 func existsOrUnsafe(path string) bool {
 	_, err := os.Lstat(path)
 	return !errors.Is(err, os.ErrNotExist)
 }
 
+// resolveLocalAI checks the match account against any login and selects a key source.
+// With no login or explicit account, exactly one saved key must identify the user.
 func resolveLocalAI(c *bz.Client) (bz.Object, string, error) {
 	accountID, err := targetAccount()
 	if err != nil {
@@ -227,6 +236,7 @@ func resolveLocalAI(c *bz.Client) (bz.Object, string, error) {
 }
 
 // CheckKey reports the account and key source without creating a match.
+// It checks the settings form when signed in, without sending the key to the match API.
 func CheckKey(c *bz.Client) (bz.Object, error) {
 	info, page, err := resolveLocalAI(c)
 	if err != nil {
@@ -240,6 +250,8 @@ func CheckKey(c *bz.Client) (bz.Object, error) {
 	return info.With(bz.Object{"available": page != "", "authenticated": nil}), nil
 }
 
+// localCredential reads the selected key or prompts for one match without saving.
+// A saved key must name the same account as the requested match.
 func localCredential(c *bz.Client, info bz.Object, page string, prompt KeyPrompt) (string, error) {
 	accountID := info.String("account_id")
 	if !bz.ValidID(accountID) {

@@ -31,12 +31,15 @@ type WriteOptions struct {
 	Confirmation string
 }
 
+// RandomKey returns a hexadecimal confirmation code or request ID using the
+// requested number of random bytes.
 func RandomKey(size int) string {
 	data := make([]byte, size)
 	rand.Read(data)
 	return hex.EncodeToString(data)
 }
 
+// UnixTime returns fractional seconds since the Unix epoch for preview expiry checks.
 func UnixTime() float64 { return float64(time.Now().UnixNano()) / 1e9 }
 
 // Exclusive holds a directory lock until the caller closes the returned file.
@@ -90,14 +93,20 @@ func LegacyJSON(value any) string {
 	return out.String()
 }
 
+// fingerprint hashes the ordered values as a single legacy JSON array so existing
+// request and caller keys remain usable.
 func fingerprint(values ...any) string { return fileio.Digest([]byte(LegacyJSON(values))) }
 
+// CreationKey derives a journal key from the trimmed, case-folded game and Bot names
+// before a new Bot has a server ID.
 func CreationKey(game, name string) string {
 	fold := cases.Fold()
 	key := fingerprint(fold.String(strings.TrimSpace(game)), fold.String(strings.TrimSpace(name)))
 	return "c-" + key[:32]
 }
 
+// LocalPath returns an absolute path for preview comparisons, lowercasing it on
+// Windows. It returns an empty string if resolution fails.
 func LocalPath(path string) string {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
@@ -109,6 +118,8 @@ func LocalPath(path string) string {
 	return absolute
 }
 
+// InvalidPending reports an unrecognized write record as unresolved so the caller
+// keeps the record and avoids resubmission.
 func InvalidPending() *bz.Problem {
 	return bz.Uncertain(
 		"Unrecognized pending record. Keep it and manually verify the original account, target and online result. Do not resubmit.",
@@ -137,6 +148,7 @@ func JournalPaths(dir string) ([]string, error) {
 	return paths, nil
 }
 
+// Persist encodes a state object as JSON and atomically replaces its protected file.
 func Persist(path string, record bz.Object) error {
 	data, err := json.Marshal(record)
 	if err != nil {
@@ -145,6 +157,8 @@ func Persist(path string, record bz.Object) error {
 	return bz.SaveProtected(path, data)
 }
 
+// SavePending stores a plan and its recovery details before submission. The caller
+// must check the save error before sending the write.
 func SavePending(path string, plan, details bz.Object) (bz.Object, error) {
 	record := bz.Object{"format": JournalFormat, "pending": true, "plan": plan}.With(details)
 	return record, Persist(path, record)

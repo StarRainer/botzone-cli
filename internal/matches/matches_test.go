@@ -11,6 +11,8 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
+// TestRecentMatches checks public pagination and Bot version filters, including the
+// resume cursor after a rate limit and the stop condition for a repeated cursor.
 func TestRecentMatches(t *testing.T) {
 	page := testsite.MatchHTML(testsite.Match) + testsite.MatchHTML(testsite.Other)
 	client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
@@ -59,6 +61,8 @@ func TestRecentMatches(t *testing.T) {
 	}
 }
 
+// TestReplayDetails checks that only consistent public metadata is added to each seat
+// and rejects unfinished logs and actions for nonexistent players.
 func TestReplayDetails(t *testing.T) {
 	page := testsite.MatchHTML(testsite.Match)
 	client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
@@ -94,6 +98,8 @@ func TestReplayDetails(t *testing.T) {
 	}
 }
 
+// TestReplayNumbers checks that large integers survive both replay encodings and the
+// local file round trip. A score off by one must still fail verification.
 func TestReplayNumbers(t *testing.T) {
 	const seed = `"seed":18446744073709551615`
 	const response = `"response":[9007199254740993,-9007199254740993]`
@@ -154,6 +160,8 @@ func TestReplayNumbers(t *testing.T) {
 	}
 }
 
+// TestMatchFiles checks deduplication, partial downloads and local reuse.
+// A damaged replay must be reported without fetching a replacement.
 func TestMatchFiles(t *testing.T) {
 	calls := 0
 	client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
@@ -210,6 +218,8 @@ func TestMatchFiles(t *testing.T) {
 	}
 }
 
+// TestEquivalentScoreSpellings checks that equivalent decimal scores share one
+// representation without losing precision on large values.
 func TestEquivalentScoreSpellings(t *testing.T) {
 	for raw, want := range map[string]string{"002.000": "2", "-0.00": "0", "0010.2500": "10.25", "9007199254740993.00": "9007199254740993"} {
 		if got := testsite.Encode(parseMatchScore(raw)); got != want {

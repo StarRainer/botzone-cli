@@ -14,6 +14,9 @@ import (
 	opstate "github.com/StarRainer/botzone-cli/internal/state"
 )
 
+// botSnapshot cross-checks the account listing and live Bot details before an edit or
+// deletion. The snapshot includes a digest of the version history so a new release
+// invalidates an older preview.
 func botSnapshot(client *bz.Client, src, id, accountID string, expectPrivate bool) (bz.Object, error) {
 	bots, err := query.Inventory(src)
 	if err != nil {
@@ -71,6 +74,9 @@ func botSnapshot(client *bz.Client, src, id, accountID string, expectPrivate boo
 	}), nil
 }
 
+// changePlan builds a preview against the current Bot and its form controls.
+// Deleting a Bot or submitting a change that leaves its source public requires
+// separate confirmation.
 func changePlan(client *bz.Client, target botTarget, request Request, value any) (bz.Object, error) {
 	current, err := botSnapshot(client, target.html, request.BotID, target.accountID, false)
 	if err != nil {
@@ -141,8 +147,9 @@ func changePlan(client *bz.Client, target botTarget, request Request, value any)
 	return plan, nil
 }
 
-// Deletion needs evidence from both the account listing and the Bot detail
-// page. Missing from a single page could also mean a parsing failure.
+// verifyChange compares the live Bot with the approved edit.
+// For deletion, both the account listing and the detail page must confirm removal,
+// since an incomplete listing can also hide a Bot.
 func verifyChange(client *bz.Client, target botTarget) (bz.Object, error) {
 	plan := target.state.Map("plan")
 	botID := plan.String("bot_id")
@@ -225,6 +232,9 @@ func verifyChange(client *bz.Client, target botTarget) (bz.Object, error) {
 	return bz.Object{"settings": actual["settings"]}, nil
 }
 
+// completeChange submits an edit or deletion once and verifies the outcome.
+// An empty path selects recovery, which checks the saved receipt and live state
+// without sending the change again.
 func completeChange(client *bz.Client, target botTarget, path string, fields url.Values) (bz.Object, error) {
 	state := target.state
 	p := state.Map("plan")
@@ -294,6 +304,8 @@ func completeChange(client *bz.Client, target botTarget, path string, fields url
 	return nil, failure
 }
 
+// checkConfirmation requires an unexpired code from the saved preview when approval
+// is necessary and rejects unsolicited codes for other changes.
 func checkConfirmation(saved bz.Object, confirmation string) error {
 	if saved["confirmation_required"] == true {
 		expires, _ := saved["expires_at"].(float64)
@@ -306,7 +318,9 @@ func checkConfirmation(saved bz.Object, confirmation string) error {
 	return nil
 }
 
-// Change previews, applies or reconciles an edit or deletion of one Bot.
+// Change previews, applies or reconciles one edit or deletion.
+// It compares the approved plan with a fresh snapshot before writing and skips edits
+// that already match the live settings.
 func Change(client *bz.Client, request Request) (bz.Object, error) {
 	var value any
 	var err error

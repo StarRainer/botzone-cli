@@ -2,7 +2,8 @@ package operations
 
 import bz "github.com/StarRainer/botzone-cli/internal/botzone"
 
-// Botzone can return a reference as an ID or as an object with an _id field.
+// identifier extracts _id from a nested Botzone reference and leaves a
+// directly supplied ID unchanged.
 func identifier(value any) any {
 	if object := bz.AsObject(value); object != nil {
 		return object["_id"]
@@ -10,7 +11,8 @@ func identifier(value any) any {
 	return value
 }
 
-// Receipt checks the server's Bot and version identifiers against the approved plan.
+// Receipt checks Bot and version IDs against the plan and each other. It retains IDs
+// for recovery and flags an unexpected public release separately.
 func Receipt(data, plan bz.Object) bz.Object {
 	result := bz.Object{}
 	markConflict := func() { result["receipt_conflict"] = true }
@@ -91,7 +93,8 @@ func Receipt(data, plan bz.Object) bz.Object {
 	return result
 }
 
-// receiptVersionIDs returns nil if the version history is incomplete or ambiguous.
+// receiptVersionIDs returns version IDs in server order, or nil if the history has
+// the wrong length, repeated IDs or inconsistent version numbers.
 func receiptVersionIDs(items []any, plan bz.Object) []string {
 	count := plan.Int("version_count")
 	if count == 0 {

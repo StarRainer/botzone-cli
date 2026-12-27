@@ -10,14 +10,16 @@ import (
 	"strings"
 )
 
-// DecodeGameJSON keeps the original number tokens in game data. A float64 cannot distinguish
-// adjacent large integers, including turn IDs and random seeds.
+// DecodeGameJSON accepts one JSON value and preserves number tokens so large adjacent
+// integers such as turn IDs and random seeds remain distinct.
 func DecodeGameJSON(raw string, dst any) bool {
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.UseNumber()
 	return decoder.Decode(dst) == nil && decoder.Decode(new(any)) == io.EOF
 }
 
+// GameNumber converts supported numeric values to rationals for exact comparisons.
+// For float64 it uses the shortest round-tripping decimal.
 func GameNumber(v any) (*big.Rat, bool) {
 	switch n := v.(type) {
 	case json.Number:

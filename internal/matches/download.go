@@ -14,8 +14,8 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/fileio"
 )
 
-// An existing file is checked locally. Never replace a file merely because
-// its contents do not match the expected replay structure.
+// existingMatch checks a local replay's identity, players and scores against its own
+// log. A failed check leaves the file untouched for inspection.
 func existingMatch(path, matchID string) (bz.Object, error) {
 	stat, err := os.Lstat(path)
 	if err != nil || !stat.Mode().IsRegular() {
@@ -60,8 +60,8 @@ func existingMatch(path, matchID string) (bz.Object, error) {
 	return obj, nil
 }
 
-// encoding/json silently substitutes unpaired UTF-16 escapes. Reject damaged
-// backups instead of reporting them as verified downloads.
+// invalidSurrogates detects unpaired UTF-16 escapes before decoding an existing
+// replay. Go's JSON decoder would otherwise silently replace the damaged text.
 func invalidSurrogates(raw []byte) bool {
 	for i := 0; i+5 < len(raw); i++ {
 		if raw[i] != '\\' {
@@ -88,6 +88,9 @@ func invalidSurrogates(raw []byte) bool {
 	return false
 }
 
+// saveMatch saves a replay to a new file and reports the processing stage.
+// If another process creates the file first, the
+// existing replay is validated locally.
 func saveMatch(client *bz.Client, path, matchID string, cache map[string]bz.Object) (bz.Object, string, error) {
 	if _, statErr := os.Lstat(path); errors.Is(statErr, os.ErrNotExist) {
 		obj, err := Detail(client, matchID, cache)

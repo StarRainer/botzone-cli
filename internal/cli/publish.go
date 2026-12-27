@@ -6,6 +6,7 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/bot"
 )
 
+// publish registers creation checks, releases and recovery for pending operations.
 func (a *app) publish(bots *cobra.Command) {
 	pending := a.command(bots, "pending", "Find unresolved Bot and ladder changes", 0, 0,
 		func(*cobra.Command, []string) (any, error) {
@@ -65,6 +66,7 @@ its confirmation code as CONFIRMATION only with --apply.`
 	}
 }
 
+// releaseBot builds a request while preserving an explicitly empty description.
 func (a *app) releaseBot(cmd *cobra.Command, args []string) (any, error) {
 	request := bot.Request{
 		Action:     cmd.Name(),

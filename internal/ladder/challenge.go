@@ -12,12 +12,17 @@ import (
 	opstate "github.com/StarRainer/botzone-cli/internal/state"
 )
 
+// binding selects the account, Bot version, settings and opponent choice that must
+// still match the challenge preview at submission time.
 func binding(q Request, result bz.Object) bz.Object {
 	me := result.Map("bot")
 	plan := bz.Subset(me, "bot_id", "game_id", "version_id", "version", "simple_io", "persistent", "open_source")
 	return plan.With(bz.Object{"action": q.Action, "account_id": me["author_id"], "choice": q.Choice})
 }
 
+// verifyChallenge looks up the receipt's match in ladder history, falling back to a
+// public replay for an early result.
+// A nil result without an error means the match is not ready to verify.
 func verifyChallenge(c *bz.Client, q Request, accountID string, record bz.Object) (bz.Object, error) {
 	matchID := record.String("match_id")
 	me, opponent := record.Map("bot"), record.Map("opponent")
@@ -68,6 +73,8 @@ func verifyChallenge(c *bz.Client, q Request, accountID string, record bz.Object
 	return verifyPlayers(c, row, me, opponent, ranked)
 }
 
+// verifyPlayers checks both Bots and their versions against the saved challenge and
+// public replay before reporting the result from the challenger's seat.
 func verifyPlayers(c *bz.Client, row, me, opponent bz.Object, ranked bool) (bz.Object, error) {
 	players := matchdata.Players(row)
 	if len(players) != 2 || players[0]["bot_id"] == players[1]["bot_id"] {
@@ -112,6 +119,9 @@ func verifyPlayers(c *bz.Client, row, me, opponent bz.Object, ranked bool) (bz.O
 	}, nil
 }
 
+// transition appends a challenge event to the local journal.
+// A failed append leaves the outcome uncertain and must
+// not trigger another submission.
 func transition(dir string, record bz.Object, event string, changes bz.Object) (bz.Object, error) {
 	row, err := ops.AppendEvent(dir, event, record.Without("event", "utc", "format").With(changes))
 	if err != nil {
@@ -120,6 +130,8 @@ func transition(dir string, record bz.Object, event string, changes bz.Object) (
 	return row, nil
 }
 
+// recentIDs returns the account's recent ladder match IDs for one Bot, which lets
+// recovery identify entries added since submission.
 func recentIDs(c *bz.Client, botID, accountID string) ([]string, error) {
 	result, err := history(c, botID, accountID)
 	if err != nil {
@@ -128,6 +140,9 @@ func recentIDs(c *bz.Client, botID, accountID string) ([]string, error) {
 	return result["match_ids"].([]string), nil
 }
 
+// follow checks an existing challenge within the requested time limit.
+// Without a receipt, new history entries are only possible matches and cannot
+// establish success.
 func follow(c *bz.Client, q Request, target ladderTarget, record bz.Object) (bz.Object, error) {
 	if record["event"] == "verified" || record["event"] == "rejected" {
 		return record, nil
@@ -187,6 +202,8 @@ func follow(c *bz.Client, q Request, target ladderTarget, record bz.Object) (bz.
 	}
 }
 
+// containsID checks both in-memory string lists and arrays decoded from a saved JSON
+// record for a match ID.
 func containsID(list any, id string) bool {
 	switch v := list.(type) {
 	case []string:
@@ -197,10 +214,14 @@ func containsID(list any, id string) bool {
 	return false
 }
 
+// next builds the verification command for this Bot without repeating the opponent
+// choice or the original write approval.
 func (q Request) next() []string {
 	return []string{"botzone", "ladder", "challenge", q.BotID, "--reconcile"}
 }
 
+// submitChallenge rechecks the approved Bot and current opponent, saves the request
+// and submits it once. A lost response leaves the request available for verification.
 func submitChallenge(c *bz.Client, q Request, target ladderTarget) (bz.Object, error) {
 	original := target.original
 	if original["choice"] != q.Choice {

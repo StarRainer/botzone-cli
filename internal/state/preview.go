@@ -44,12 +44,14 @@ func callerID() string {
 	return fingerprint(task, terminal, parent)
 }
 
+// previewPath places a target's previews beside its journal using the .pv extension.
 func previewPath(path string) string { return strings.TrimSuffix(path, filepath.Ext(path)) + ".pv" }
 
 // Invalidate removes all previews for the target, including those of other callers.
 func Invalidate(path string) error { return bz.RemoveFile(previewPath(path)) }
 
-// Stable drops values generated afresh for each preview.
+// Stable copies a plan without the confirmation code, expiry or request ID so
+// repeated previews can compare the underlying change.
 func Stable(plan bz.Object) bz.Object {
 	return plan.Without("confirmation", "expires_at", "request_id")
 }
@@ -65,6 +67,8 @@ type Preview struct {
 	rows     []bz.Object
 }
 
+// NewPreview loads the target's unexpired entries and binds the current request to
+// its caller, action and arguments. Malformed entries block reuse.
 func NewPreview(path, account, action string, args ...any) (*Preview, error) {
 	request := append([]any{JournalFormat, action}, args...)
 	preview := &Preview{
@@ -100,10 +104,14 @@ func NewPreview(path, account, action string, args ...any) (*Preview, error) {
 	return preview, nil
 }
 
+// matchesRequest requires both the original caller and the same request fingerprint
+// before an entry can authorize a write.
 func (p *Preview) matchesRequest(entry bz.Object) bool {
 	return entry["owner"] == p.owner && entry["request"] == p.request
 }
 
+// flush saves all remaining entries for the account or removes the preview file after
+// the last entry is consumed.
 func (p *Preview) flush() error {
 	if len(p.rows) == 0 {
 		return bz.RemoveFile(p.path)
@@ -114,8 +122,9 @@ func (p *Preview) flush() error {
 	})
 }
 
-// Begin retires the previous approval before rebuilding a plan. Even if the
-// new preview fails, the old approval can no longer authorize a write.
+// Begin retires the caller's previous approval before rebuilding a plan, even if the
+// new preview fails. It also clears this caller's other approvals that require a
+// code, or all of them when replaceAll is set.
 func (p *Preview) Begin(replaceAll bool) error {
 	kept := []bz.Object{}
 	for _, entry := range p.rows {
@@ -135,6 +144,8 @@ func (p *Preview) Begin(replaceAll bool) error {
 
 type Compatible func(previous, current bz.Object) bool
 
+// conflictsWithPrevious uses the supplied compatibility rule when present. Otherwise
+// it compares stable plans only for matching requests.
 func (p *Preview) conflictsWithPrevious(plan bz.Object, match Compatible) bool {
 	if p.previous == nil {
 		return false
@@ -146,6 +157,8 @@ func (p *Preview) conflictsWithPrevious(plan bz.Object, match Compatible) bool {
 	return p.matchesRequest(p.previous) && !Stable(previous).Equal(Stable(plan))
 }
 
+// Save records a time-limited preview unless it conflicts with the retired plan. If
+// the preview file was removed, it discards the other cached entries.
 func (p *Preview) Save(plan bz.Object, match Compatible) error {
 	if p.conflictsWithPrevious(plan, match) {
 		return bz.Issue(
@@ -206,7 +219,8 @@ func (p *Preview) Take(confirmation string) (bz.Object, error) {
 	return plan, p.flush()
 }
 
-// Check saves a dry run or compares an approved preview with the current plan.
+// Check saves a dry run or consumes an approved preview and compares it with the
+// current plan. A successful comparison invalidates all previews for the target.
 func (p *Preview) Check(plan bz.Object, options WriteOptions, match Compatible) error {
 	if options.Apply == "" {
 		return p.Save(plan, nil)

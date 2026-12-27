@@ -66,6 +66,8 @@ func LoadBot(path, accountID string) (bz.Object, error) {
 	return record, nil
 }
 
+// matchesBotFilename checks that the journal name identifies the Bot by ID, or by
+// game and name for a creation that has no ID yet.
 func matchesBotFilename(plan bz.Object, stem string) bool {
 	if plan["action"] != "create" {
 		return bz.ValidID(plan.String("bot_id")) && plan["bot_id"] == stem
@@ -77,6 +79,8 @@ func matchesBotFilename(plan bz.Object, stem string) bool {
 	return present && botID == nil && game != "" && opstate.CreationKey(game, plan.String("name")) == stem
 }
 
+// validRelease checks that a create or publish record has a source digest, settings
+// and operation ID, with a base version only for publication.
 func validRelease(plan bz.Object, operationID string) bool {
 	if !bz.HasSettings(plan) || !fileio.HasDigest(plan) || !OperationID.MatchString(operationID) {
 		return false
@@ -96,6 +100,8 @@ func validRelease(plan bz.Object, operationID string) bool {
 	return bz.ValidID(plan.String("base_version_id")) && version > 0
 }
 
+// validBotChange checks the recorded version history and settings before recovery. An
+// edit must also identify the field and resulting settings.
 func validBotChange(plan bz.Object) bool {
 	ids := plan.List("version_ids")
 	if len(ids) == 0 || len(ids) != plan.Int("version_count") || !bz.HasSettings(plan.Map("settings")) {
@@ -121,6 +127,8 @@ type BotRecord struct {
 	State bz.Object
 }
 
+// PendingBots loads all pending Bot operations for the account. An unreadable or
+// invalid record blocks the entire listing.
 func PendingBots(dir, accountID string) ([]BotRecord, error) {
 	paths, err := opstate.JournalPaths(dir)
 	if err != nil {
@@ -171,6 +179,8 @@ func EnsureAvailable(dir, accountID, botID, gameID, name, originalPath string) e
 	return nil
 }
 
+// CheckTarget checks for unresolved Bot and ladder operations before a write. A
+// supplied Bot ID can identify a newly created Bot during recovery.
 func CheckTarget(client *bz.Client, dir string, plan bz.Object, originalPath, botID string) error {
 	if botID == "" {
 		botID = plan.String("bot_id")

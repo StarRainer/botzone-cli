@@ -6,8 +6,9 @@ import (
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 )
 
-// The order of the version array determines the zero-based version numbers.
-// Reject a conflicting number or reused ID before it can select the wrong source.
+// parseVersions assigns zero-based version numbers from the order of the platform's
+// array. Rejecting duplicate IDs and conflicting numbers prevents
+// selecting the wrong source file.
 func parseVersions(botID string, doc bz.Object) (bz.Object, error) {
 	bot := doc.Map("bot")
 	if doc["success"] != true || bot["_id"] != botID {
@@ -86,6 +87,8 @@ func Versions(info bz.Object) []bz.Object {
 	return versions
 }
 
+// findVersion selects a version by its zero-based number, full version ID or the
+// literal latest. An empty history has no latest version.
 func findVersion(info bz.Object, selector string) (bz.Object, error) {
 	rows := Versions(info)
 	if selector == "latest" && len(rows) > 0 {
@@ -140,6 +143,8 @@ func DetailsForBot(client *bz.Client, id string, private bool) (bz.Object, error
 	return info, nil
 }
 
+// matchesPrivateListing checks ownership, visibility and the latest version against
+// the signed-in user's listing before allowing a private read.
 func matchesPrivateListing(info, row bz.Object, owner string) bool {
 	versionCount := len(Versions(info))
 	return info["author_id"] == owner &&
@@ -151,6 +156,8 @@ func matchesPrivateListing(info, row bz.Object, owner string) bool {
 		versionCount-1 == row["version"]
 }
 
+// latest projects the newest version onto the Bot summary and omits
+// the full history from the result.
 func latest(info bz.Object) (bz.Object, error) {
 	version, err := findVersion(info, "latest")
 	if err != nil {

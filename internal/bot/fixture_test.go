@@ -6,6 +6,8 @@ import (
 	"testing"
 )
 
+// newBot prepares a creation request backed by a temporary Rust source file so tests
+// can change or remove the file between preview and submission.
 func newBot(t *testing.T) Request {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "submission.rs")

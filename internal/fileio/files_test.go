@@ -5,6 +5,8 @@ import (
 	"testing"
 )
 
+// TestSaveNewAndReadLimit checks that a second save preserves the first file and that
+// the read limit accepts an exact fit.
 func TestSaveNewAndReadLimit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "source.txt")
 	if _, err := SaveNew(path, []byte("first")); err != nil {

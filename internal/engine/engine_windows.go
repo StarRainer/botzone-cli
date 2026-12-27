@@ -13,12 +13,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// validExecutable requires both an .exe extension and an MZ header.
 func validExecutable(path string, header []byte) bool {
 	return strings.EqualFold(filepath.Ext(path), ".exe") && bytes.HasPrefix(header, []byte("MZ"))
 }
 
-// Assign the suspended process to the job before any engine code can start a
-// worker. Closing the job also ends workers if the relay itself is terminated.
+// startGroup attaches the suspended engine to a job before it can spawn workers.
+// Closing the job ends its processes even if the relay itself is terminated.
 func startGroup(cmd *exec.Cmd) (func(), error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
@@ -50,7 +51,7 @@ func startGroup(cmd *exec.Cmd) (func(), error) {
 	return closeJob, nil
 }
 
-// The initial thread is suspended until the process belongs to the job.
+// attach assigns the process to the job before resuming its initial thread.
 func attach(job windows.Handle, pid uint32) error {
 	proc, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, pid)
 	if err != nil {

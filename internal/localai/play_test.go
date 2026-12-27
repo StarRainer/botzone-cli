@@ -14,6 +14,8 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
+// TestParsePoll checks event selection, malformed batches, seat counts and ties.
+// It distinguishes an absent result from an aborted match.
 func TestParsePoll(t *testing.T) {
 	body := "1 2\n" + testsite.Match + "\nfirst\n" + testsite.Version + " 1 2 2 0\n" + testsite.Bot + " 0 0"
 	event, err := parsePoll(body, testsite.Match)
@@ -56,6 +58,8 @@ func TestParsePoll(t *testing.T) {
 	}
 }
 
+// TestLocalAccess checks HTTP error codes and retry delays for creation and polling.
+// It also checks that the API key stays out of error reports.
 func TestLocalAccess(t *testing.T) {
 	for _, tc := range []struct {
 		status            int
@@ -103,13 +107,16 @@ func TestLocalAccess(t *testing.T) {
 
 type fakePlayer struct{ calls int }
 
+// Decide counts local turns and returns a fixed reply for delivery assertions.
 func (p *fakePlayer) Decide(context.Context, string) (string, error) {
 	p.calls++
 	return "PASS", nil
 }
 
+// Persistent reports one-shot mode for the fake player.
 func (p *fakePlayer) Persistent() bool { return false }
 
+// TestSameMoveNumbers checks numeric equality without rounding large turn numbers.
 func TestSameMoveNumbers(t *testing.T) {
 	const prev = `{"turn":[9007199254740993],"x":1}`
 	if sameMove(prev, `{"x":1,"turn":[9007199254740992]}`) {
@@ -123,6 +130,8 @@ func TestSameMoveNumbers(t *testing.T) {
 	}
 }
 
+// TestRelayDelivery checks that only known unsent moves are retried.
+// Equivalent requests must not trigger another reply while delivery is uncertain.
 func TestRelayDelivery(t *testing.T) {
 	for _, scenario := range []string{"recovered", "same", "unknown", "unsent", "cancelled", "no-result"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -193,6 +202,8 @@ func TestRelayDelivery(t *testing.T) {
 	}
 }
 
+// TestMatchCreation checks seat headers, version reuse and the single creation attempt.
+// A missing or malformed receipt must stop the relay before polling.
 func TestMatchCreation(t *testing.T) {
 	localEnv(t)
 	t.Setenv("BOTZONE_USER_ID", testsite.Account)

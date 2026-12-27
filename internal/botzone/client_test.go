@@ -11,6 +11,8 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
+// TestRetryAndPrivacy checks cookie scope, retry counts and the effect of a
+// server-specified delay on reads.
 func TestRetryAndPrivacy(t *testing.T) {
 	for _, private := range []bool{false, true} {
 		calls := 0
@@ -65,6 +67,8 @@ func TestRetryAndPrivacy(t *testing.T) {
 	}
 }
 
+// TestWriteOnce checks that transport failures and incomplete replies never cause a
+// second submission or expose response content.
 func TestWriteOnce(t *testing.T) {
 	for _, scenario := range []string{"eof", "status", "short", "partial", "large", "range", "429"} {
 		calls := 0
@@ -108,6 +112,8 @@ func TestWriteOnce(t *testing.T) {
 	}
 }
 
+// TestRequestScope checks that invalid paths, foreign origins and unauthorized writes
+// fail before reaching the transport.
 func TestRequestScope(t *testing.T) {
 	client := testsite.Offline(t, nil)
 	for _, request := range []bz.Request{
@@ -127,6 +133,8 @@ func TestRequestScope(t *testing.T) {
 	}
 }
 
+// TestLoginAndWikiOmitSession checks that login and wiki requests omit the saved
+// cookie even when the client has one.
 func TestLoginAndWikiOmitSession(t *testing.T) {
 	client := testsite.Offline(t, func(req *http.Request) (*http.Response, error) {
 		if req.Header.Get("Cookie") != "" {

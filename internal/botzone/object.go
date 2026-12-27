@@ -6,6 +6,8 @@ import (
 	"strings"
 )
 
+// Subset copies the requested fields that exist, preserving explicit
+// nulls and omitting absent keys.
 func Subset(o Object, keys ...string) Object {
 	subset := Object{}
 	for _, key := range keys {
@@ -16,7 +18,8 @@ func Subset(o Object, keys ...string) Object {
 	return subset
 }
 
-// Differences compares only fields named by the expected result.
+// Differences reports expected and actual values for mismatches, ignoring keys that
+// appear only in the actual object.
 func Differences(expected, actual Object) Object {
 	out := Object{}
 	for key, value := range expected {
@@ -27,8 +30,10 @@ func Differences(expected, actual Object) Object {
 	return out
 }
 
+// Same compares field values by JSON encoding across Go types.
 func Same(a, b any) bool { return Object{"v": a}.Equal(Object{"v": b}) }
 
+// OrNull represents an empty optional string as JSON null.
 func OrNull(s string) any {
 	if s == "" {
 		return nil
@@ -36,6 +41,8 @@ func OrNull(s string) any {
 	return s
 }
 
+// Truth interprets decoded JSON using the original CLI's truth rules. Null, false,
+// zero and empty strings, arrays and objects count as false.
 func Truth(v any) bool {
 	switch x := v.(type) {
 	case nil:
@@ -59,6 +66,8 @@ func Truth(v any) bool {
 	return true
 }
 
+// Number accepts an int, a whole float64 or a decimal integer token. Callers must
+// check the boolean before using the result.
 func Number(v any) (int, bool) {
 	switch n := v.(type) {
 	case int:

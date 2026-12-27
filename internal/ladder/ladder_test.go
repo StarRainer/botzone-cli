@@ -13,6 +13,8 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
+// rankRow builds a leaderboard row with distinct Bot and version IDs so tests can
+// check which identifier each column represents.
 func rankRow(rank int, bot, author, vid string, v int) string {
 	return fmt.Sprintf(
 		`<tr data-botid="%s"><td>%d</td><td itemprop="name">Demo</td>`+
@@ -23,6 +25,8 @@ func rankRow(rank int, bot, author, vid string, v int) string {
 	)
 }
 
+// rankSite adds anonymous leaderboard and game catalog responses to an offline
+// account with a single Bot version.
 func rankSite(t *testing.T) (*testsite.BotSite, *bz.Client) {
 	s, c := testsite.Bots(t)
 	s.Versions = []string{testsite.Version}
@@ -41,6 +45,8 @@ func rankSite(t *testing.T) (*testsite.BotSite, *bz.Client) {
 	return s, c
 }
 
+// TestLadderBoard checks a short final page, the ranked version ID and rejection of
+// gaps in consecutive ranks.
 func TestLadderBoard(t *testing.T) {
 	s, c := rankSite(t)
 	out, e := Board(c, "Amazons", 1, 10)
@@ -57,6 +63,9 @@ func TestLadderBoard(t *testing.T) {
 	}
 }
 
+// TestLadderRedirect accepts only redirects to a valid page of the requested game's
+// leaderboard with the expected Bot fragment.
+// The follow-up request must remain anonymous.
 func TestLadderRedirect(t *testing.T) {
 	path := "/game/ranklist/" + testsite.Game
 	for _, tc := range []struct {
@@ -108,6 +117,8 @@ func TestLadderRedirect(t *testing.T) {
 	}
 }
 
+// TestLadderSwitch checks join and leave approval, stale versions and pending writes.
+// A lost response must be reconciled without toggling membership again.
 func TestLadderSwitch(t *testing.T) {
 	for _, action := range []string{"join", "leave"} {
 		for _, scenario := range []string{"ok", "lost", "missing-risk", "version", "pending", "reject"} {
@@ -169,6 +180,8 @@ func TestLadderSwitch(t *testing.T) {
 	}
 }
 
+// TestLadderHistory checks that identical rows yield one result from the Bot's
+// perspective and that conflicting duplicates fail.
 func TestLadderHistory(t *testing.T) {
 	s, c := rankSite(t)
 	row := strings.Replace(testsite.MatchHTML(testsite.Match), "已完成", "回放", 1)

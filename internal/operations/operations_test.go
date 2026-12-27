@@ -10,6 +10,8 @@ import (
 	"github.com/StarRainer/botzone-cli/internal/testsite"
 )
 
+// TestPendingCreationReservesNameAndObservedID checks conflicts by game and name or
+// by observed Bot ID, while allowing recovery of the original operation.
 func TestPendingCreationReservesNameAndObservedID(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, state.CreationKey("Amazons", "Demo")+".json")
@@ -50,6 +52,8 @@ func TestPendingCreationReservesNameAndObservedID(t *testing.T) {
 	}
 }
 
+// TestChallengeReceiptBelongsToOneRequest checks that a verified match cannot serve
+// as the receipt for another challenge.
 func TestChallengeReceiptBelongsToOneRequest(t *testing.T) {
 	dir := t.TempDir()
 	appendEvent := func(event string, fields bz.Object) {

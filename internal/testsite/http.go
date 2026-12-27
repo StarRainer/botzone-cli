@@ -25,8 +25,10 @@ const (
 
 type Transport func(*http.Request) (*http.Response, error)
 
+// RoundTrip forwards HTTP requests to the handler provided by the test.
 func (f Transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// Offline builds a client with temporary storage and a synthetic HTTP transport.
 func Offline(t *testing.T, f Transport) *bz.Client {
 	t.Helper()
 	t.Setenv("BOTZONE_COOKIE", "")
@@ -47,6 +49,7 @@ func Offline(t *testing.T, f Transport) *bz.Client {
 	return c
 }
 
+// Response wraps text in a readable HTTP body with a matching content length.
 func Response(status int, body string) *http.Response {
 	return &http.Response{
 		StatusCode:    status,
@@ -56,6 +59,7 @@ func Response(status int, body string) *http.Response {
 	}
 }
 
+// ListingHTML identifies the test account on a minimal page with no Bots.
 func ListingHTML() string {
 	return "<div id='games'></div><a href='/user/" + Account + "'>test</a>"
 }

@@ -10,6 +10,9 @@ import (
 	opstate "github.com/StarRainer/botzone-cli/internal/state"
 )
 
+// recoveryCommand reconstructs the argument list for verification.
+// Release records use the operation ID so recovery does not
+// need the original source file.
 func recoveryCommand(state bz.Object) []string {
 	plan := state.Map("plan")
 	action := plan.String("action")
@@ -114,8 +117,8 @@ type botTarget struct {
 	state                      bz.Object
 }
 
-// Hold the account lock while identifying the target and handling its record.
-// Before creation there is no Bot ID, so the game and name identify the record.
+// withBot holds the account lock while loading the operation record and running the
+// handler. A new Bot has no ID yet, so creation records use the game and name.
 func withBot(client *bz.Client, request Request, run func(botTarget) (bz.Object, error)) (bz.Object, error) {
 	target := botTarget{accountID: request.Apply}
 	var err error
