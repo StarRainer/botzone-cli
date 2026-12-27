@@ -1,0 +1,233 @@
+package botzone
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestParsePoll(t *testing.T) {
+	body := "1 2\n" + testMatch + "\nfirst\n" + testVersion + " 1 2 2 0\n" + testBot + " 0 0"
+	ev, e := parsePoll(body, testMatch)
+	if e != nil || ev.move != "first" || ev.scores != nil {
+		t.Fatal(e, ev)
+	}
+	ev, e = parsePoll(body, testBot)
+	if e != nil || ev.scores == nil || len(ev.scores) != 0 {
+		t.Fatal(e, ev)
+	}
+	for _, bad := range []string{"", "0 1", "0 0\nextra", "1 0\nbad\nmove", "0 1\n" + testMatch + " 0 2 1 nan", "2 0\n" + testMatch + "\na\n" + testMatch + "\nb", "0 1\n" + testMatch + " 2 2 1 1", "0 1\n" + testMatch + " 0 1 1e999"} {
+		if _, e := parsePoll(bad, testMatch); e == nil {
+			t.Fatal(bad)
+		}
+	}
+	for _, tc := range []struct {
+		scores []float64
+		result string
+		rank   any
+	}{{[]float64{}, "aborted", nil}, {[]float64{1, 2}, "loss", 2}, {[]float64{2, 1}, "win", 1}, {[]float64{1, 1}, "draw", 1}, {[]float64{4, 1, 5, 4}, "finished", 2}} {
+		out, e := localResult(0, len(tc.scores), localEvent{scores: tc.scores})
+		if e != nil || out["result"] != tc.result || out["rank"] != tc.rank {
+			t.Fatal(out, e)
+		}
+	}
+	if _, e = localResult(0, 2, localEvent{seat: 1, scores: []float64{2, 1}}); e == nil {
+		t.Fatal("wrong seat")
+	}
+}
+func TestLocalAccess(t *testing.T) {
+	for _, tc := range []struct {
+		status            int
+		pause, body, code string
+		delay             any
+	}{
+		{429, "150", "mockOnly", "RATE_LIMITED", 150}, {403, "60", "", "RATE_LIMITED", 60}, {403, "", "", "LOCALAI_ACCESS_DENIED", nil}, {401, "", "", "LOCALAI_ACCESS_DENIED", nil}, {503, "90", "", "HTTP_ERROR", 90}, {429, "0", "", "RATE_LIMITED", 0}, {400, "", "", "REJECTED", nil}, {403, "4", "wait for another 150 seconds", "RATE_LIMITED", 150},
+	} {
+		for _, create := range []bool{false, true} {
+			c := offline(t, func(r *http.Request) (*http.Response, error) {
+				resp := responseFor(tc.status, tc.body)
+				if tc.body == "" {
+					resp.ContentLength = 8
+				}
+				resp.Header.Set("Retry-After", tc.pause)
+				return resp, nil
+			})
+			api := c.localAPI(testAccount, "mockOnly")
+			var err error
+			code := tc.code
+			if create {
+				_, err = api.create("Game", []Object{{"player": "me"}, {"version_id": testOther}})
+				if code == "HTTP_ERROR" {
+					code = "WRITE_UNKNOWN"
+				}
+			} else {
+				_, err = api.poll(testMatch, "")
+			}
+			info := Report(err)
+			if ErrorCode(err) != code || info["retry_after"] != tc.delay || strings.Contains(encode(info), "mockOnly") || !create && info["match_id"] != testMatch {
+				t.Fatal(info, tc)
+			}
+		}
+	}
+}
+
+type fakePlayer struct{ calls int }
+
+func (p *fakePlayer) Decide(context.Context, string) (string, error) { p.calls++; return "PASS", nil }
+func (p *fakePlayer) Persistent() bool                               { return false }
+
+func TestRelayDelivery(t *testing.T) {
+	for _, scenario := range []string{"recovered", "same", "unknown", "unsent", "cancelled", "no-result"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var replies []string
+			c := offline(t, func(r *http.Request) (*http.Response, error) {
+				replies = append(replies, r.Header.Get("X-Match-"+testMatch))
+				turn := len(replies)
+				if turn == 1 || scenario == "same" && turn == 2 {
+					if scenario == "cancelled" {
+						cancel()
+					}
+					return responseFor(200, "1 0\n"+testMatch+"\n"+`{"a":1,"b":2}`), nil
+				}
+				if scenario == "same" || scenario == "recovered" && turn == 7 {
+					return responseFor(200, "0 1\n"+testMatch+" 0 2 2 0"), nil
+				}
+				if scenario == "no-result" {
+					return responseFor(200, "0 0"), nil
+				}
+				if turn <= 3 || scenario == "unsent" {
+					return nil, notSent
+				}
+				if turn == 4 {
+					return responseFor(503, ""), nil
+				}
+				if turn == 5 {
+					return responseFor(200, "1 0\n"+testOther+"\nother"), nil
+				}
+				return responseFor(200, "1 0\n"+testMatch+"\n"+`{"b": 2,"a":1}`), nil
+			})
+			c.Ctx = ctx
+			log := &bytes.Buffer{}
+			r := localRelay{c.localAPI(testAccount, "fake"), testMatch, log, c.sleep}
+			p := &fakePlayer{}
+			out, e := r.relay(p, 0, 2)
+			switch scenario {
+			case "recovered":
+				if e != nil || out["result"] != "win" || p.calls != 1 || !slices.Equal(replies, []string{"", "PASS", "PASS", "PASS", "", "", ""}) {
+					t.Fatal(e, out, replies)
+				}
+			case "same":
+				if e != nil || p.calls != 2 || out["turns"] != 2 {
+					t.Fatal(e, out)
+				}
+			case "cancelled":
+				if e == nil || p.calls != 0 || len(replies) != 1 {
+					t.Fatal(e)
+				}
+			default:
+				if e == nil || len(replies) != 7 || p.calls != 1 {
+					t.Fatal(e, replies)
+				}
+				if scenario == "unknown" && (!strings.Contains(e.Error(), testMatch) || replies[6] != "") {
+					t.Fatal(e, replies)
+				}
+			}
+		})
+	}
+}
+func TestMatchCreation(t *testing.T) {
+	localEnv(t)
+	t.Setenv("BOTZONE_USER_ID", testAccount)
+	t.Setenv(localKeyEnv, "mock/+")
+	path, e := os.Executable()
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, scenario := range []string{"success", "lost", "unsent", "partial", "redirect", "invalid-count", "rejected"} {
+		t.Run(scenario, func(t *testing.T) {
+			s, c := fakeBots(t)
+			c.Cookie = ""
+			s.versions = []string{testVersion}
+			s.game = testOther
+			botReads, created, polls := 0, 0, 0
+			s.extra = func(r *http.Request) (*http.Response, error) {
+				if r.Header.Get("Cookie") != "" || r.URL.Scheme != "https" || r.URL.Host != "www.botzone.org.cn" {
+					t.Fatal("leaked session or wrong origin")
+				}
+				switch r.URL.Path {
+				case "/games":
+					return responseFor(200, gameTable), nil
+				case "/mybots/detail/" + testBot:
+					botReads++
+					return nil, nil
+				}
+				if !strings.HasPrefix(r.URL.EscapedPath(), "/api/"+testAccount+"/mock%2F%2B/") || r.Header.Get("Cache-Control") != "no-cache" {
+					t.Fatal("bad API scope")
+				}
+				if strings.HasSuffix(r.URL.Path, "/runmatch") {
+					created++
+					if r.Header.Get("X-Game") != "Other" || r.Header.Get("X-Player-0") != testVersion || r.Header.Get("X-Player-1") != "me" || r.Header.Get("X-Player-2") != testVersion {
+						t.Fatal("invalid seats")
+					}
+					switch scenario {
+					case "lost":
+						return nil, io.EOF
+					case "unsent":
+						return nil, notSent
+					case "partial":
+						v := responseFor(200, testMatch)
+						v.ContentLength++
+						return v, nil
+					case "redirect":
+						return responseFor(302, ""), nil
+					case "rejected":
+						return responseFor(403, ""), nil
+					}
+					return responseFor(200, testMatch), nil
+				}
+				polls++
+				return responseFor(200, "0 1\n"+testMatch+" 1 3 1 4 4"), nil
+			}
+			players := []string{testBot, "me", testBot}
+			if scenario == "invalid-count" {
+				players = append(players, testBot, testBot)
+			}
+			var log bytes.Buffer
+			out, e := c.Play("Other", path, "json", players, nil, &log)
+			if strings.Contains(encode(out)+log.String(), "mock") {
+				t.Fatal("secret in output")
+			}
+			if scenario == "invalid-count" {
+				if e == nil || botReads+created+polls != 0 {
+					t.Fatal(e)
+				}
+				return
+			}
+			if botReads != 1 || created != 1 {
+				t.Fatal(botReads, created, e)
+			}
+			if scenario == "success" {
+				if e != nil || polls != 1 || out["running"] != nil || out["rank"] != 1 || out["average_ms"] != nil || out["key_source"] != "environment" {
+					t.Fatal(out, e)
+				}
+			} else {
+				code := "WRITE_UNKNOWN"
+				if scenario == "unsent" {
+					code = "CONNECTION_FAILED"
+				} else if scenario == "rejected" {
+					code = "LOCALAI_ACCESS_DENIED"
+				}
+				if polls != 0 || ErrorCode(e) != code {
+					t.Fatal(e, polls)
+				}
+			}
+		})
+	}
+}

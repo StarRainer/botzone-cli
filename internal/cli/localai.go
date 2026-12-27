@@ -30,6 +30,23 @@ func (a *app) promptKey(account string, save bool) (string, error) {
 }
 func (a *app) localAI() {
 	g := group(a.root, "localai", "Manage LocalAI keys or play one match with a trusted executable")
+	a.command(g, "play GAME ENGINE {simple|json} PLAYER PLAYER [PLAYER...]", "Start one real match. Give players in seat order with exactly one me and full Bot IDs for all other seats.", 5, int(^uint(0)>>1), func(cmd *cobra.Command, args []string) (any, error) {
+		if args[2] != "simple" && args[2] != "json" {
+			return nil, Usage("Choose simple or json.")
+		}
+		locals := 0
+		for _, id := range args[3:] {
+			if id == "me" {
+				locals++
+			} else if !bz.ValidID(id) {
+				return nil, Usage("Provide me and full Bot IDs in seat order.")
+			}
+		}
+		if locals != 1 {
+			return nil, Usage("List exactly one me and at least one Bot ID.")
+		}
+		return a.client.Play(args[0], args[1], args[2], args[3:], a.promptKey, cmd.ErrOrStderr())
+	})
 	a.command(g, "key [ACCOUNT_ID | status | check | clear [ACCOUNT_ID]]", "Save with hidden input, inspect offline settings, check account and source, or clear one saved key", 0, 2, func(cmd *cobra.Command, args []string) (any, error) {
 		target := arg(args, 0)
 		if len(args) == 2 && target != "clear" {
