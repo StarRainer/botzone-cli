@@ -1,6 +1,7 @@
 package botzone
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -22,6 +23,23 @@ func parseScore(s string) any {
 	}
 	return nil
 }
+
+// Public scores are compared with the JSON finish event. Normalize any
+// leading zeros in the HTML without rounding the score.
+func parseMatchScore(s string) any {
+	if !scoreRE.MatchString(s) {
+		return nil
+	}
+	digits, negative := strings.CutPrefix(s, "-")
+	digits = strings.TrimLeft(digits, "0")
+	if digits == "" || digits[0] == '.' {
+		digits = "0" + digits
+	}
+	if negative {
+		digits = "-" + digits
+	}
+	return json.Number(digits)
+}
 func matchStatus(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "已完成", "finished", "completed":
@@ -42,15 +60,15 @@ func resultFor(p []Object, i int) any {
 	if len(p) != 2 || i < 0 || i > 1 {
 		return nil
 	}
-	a, ok := p[i]["score"].(float64)
-	b, ok2 := p[1-i]["score"].(float64)
+	a, ok := gameNumber(p[i]["score"])
+	b, ok2 := gameNumber(p[1-i]["score"])
 	if !ok || !ok2 {
 		return nil
 	}
-	if a > b {
+	switch a.Cmp(b) {
+	case 1:
 		return "win"
-	}
-	if a < b {
+	case -1:
 		return "loss"
 	}
 	return "draw"
@@ -144,7 +162,7 @@ func matchTable(src string, ladder bool) ([]Object, string, error) {
 							person["version"] = n
 						}
 					}
-					person["score"] = parseScore(strings.TrimSpace(person.String("score")))
+					person["score"] = parseMatchScore(strings.TrimSpace(person.String("score")))
 				}
 				r["date"] = strings.TrimSpace(cells[0])
 				r["status"] = strings.TrimSpace(cells[2])
@@ -250,6 +268,7 @@ func (c *Client) recent(count int, game Object, bot string, version int, before 
 	cursors := map[string]bool{}
 	cursor, reason := before, ""
 	var warning any
+	var limit Object
 	for reason == "" {
 		cursors[cursor] = true
 		rows, next, source, e := c.publicTable(cursor, game)
@@ -260,6 +279,7 @@ func (c *Client) recent(count int, game Object, bot string, version int, before 
 			reason = "interrupted"
 			if ErrorCode(e) == "RATE_LIMITED" {
 				reason = "rate_limited"
+				limit = ErrorInfo(e)
 			}
 			warning = Report(e)["message"]
 			break
@@ -314,7 +334,7 @@ func (c *Client) recent(count int, game Object, bot string, version int, before 
 	if count == 0 {
 		requested = nil
 	}
-	return Object{"sources": sources, "fetched_at": Timestamp(), "requested": requested, "scanned": len(seen), "returned": len(matches), "matches": matches, "next_before": orNull(cursor), "stop_reason": reason, "warning": warning}, nil
+	return Object{"sources": sources, "fetched_at": Timestamp(), "requested": requested, "scanned": len(seen), "returned": len(matches), "matches": matches, "next_before": orNull(cursor), "stop_reason": reason, "warning": warning}.With(limit), nil
 }
 
 func (c *Client) verifyReplay(row, info Object) (Object, error) {
@@ -340,7 +360,7 @@ func (c *Client) verifyReplay(row, info Object) (Object, error) {
 	found := []int{}
 	for i, p := range expected {
 		v := actual[i]
-		if p["seat"] != i || v["seat"] != i || p["score"] == nil || p["score"] != v["score"] || p["version"] == nil || p.String("bot_id") == "" || v["name"] != fmt.Sprintf("[%s]%s", p.String("author"), p.String("name")) {
+		if p["seat"] != i || v["seat"] != i || p["score"] == nil || !equalGameJSON(p["score"], v["score"]) || p["version"] == nil || p.String("bot_id") == "" || v["name"] != fmt.Sprintf("[%s]%s", p.String("author"), p.String("name")) {
 			return nil, Invalid("The replay and match list disagree on identity, seats or scores.")
 		}
 		if p["bot_id"] != info["bot_id"] && v["player_id"] == info["version_id"] {

@@ -2,7 +2,6 @@ package botzone
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -91,8 +90,8 @@ func sameMove(prev, current string) bool {
 	s := strings.TrimSpace(prev)
 	if len(s) > 0 && strings.ContainsRune("{[\"", rune(s[0])) {
 		var a, b any
-		if json.Unmarshal([]byte(prev), &a) == nil && json.Unmarshal([]byte(current), &b) == nil {
-			return same(a, b)
+		if decodeGameJSON(prev, &a) && decodeGameJSON(current, &b) {
+			return equalGameJSON(a, b)
 		}
 	}
 	return slices.Equal(strings.Fields(prev), strings.Fields(current))

@@ -26,7 +26,9 @@ func replayField(html, name string, optional bool) (any, error) {
 		return nil, Invalid("The replay is missing " + name + ". Check visibility and page structure.")
 	}
 	var v any
-	if json.NewDecoder(strings.NewReader(html[pos[1]:])).Decode(&v) != nil {
+	d := json.NewDecoder(strings.NewReader(html[pos[1]:]))
+	d.UseNumber()
+	if d.Decode(&v) != nil {
 		return nil, InvalidResponse()
 	}
 	return v, nil
@@ -73,6 +75,9 @@ func truth(v any) bool {
 		return x
 	case string:
 		return x != ""
+	case json.Number:
+		mantissa, _, _ := strings.Cut(strings.ToLower(x.String()), "e")
+		return strings.Trim(mantissa, "-0.") != ""
 	case float64:
 		return x != 0
 	case int:
@@ -97,7 +102,7 @@ func parseReplay(html, mid string) (Object, error) {
 		return nil, e
 	}
 	if s, ok := raw.(string); ok {
-		if json.Unmarshal([]byte(s), &raw) != nil {
+		if !decodeGameJSON(s, &raw) {
 			return nil, InvalidResponse()
 		}
 	}
@@ -200,7 +205,7 @@ func (c *Client) Match(mid string, cache map[string]Object) (Object, error) {
 		if author := p.String("author"); author != "" {
 			name = "[" + author + "]" + name
 		}
-		if name != seat["name"] || p["score"] != nil && seat["score"] != nil && p["score"] != seat["score"] {
+		if name != seat["name"] || p["score"] != nil && seat["score"] != nil && !equalGameJSON(p["score"], seat["score"]) {
 			result["warning"] = "Some names or scores differ. No details were added for those seats."
 			continue
 		}
@@ -217,8 +222,8 @@ func existingMatch(path, mid string) (Object, error) {
 	if e != nil {
 		return nil, e
 	}
-	obj, e := ParseObject(b)
-	if e != nil || !utf8.Valid(b) || invalidSurrogates(b) {
+	var obj Object
+	if !utf8.Valid(b) || invalidSurrogates(b) || !decodeGameJSON(strings.TrimPrefix(string(b), "\ufeff"), &obj) || obj == nil {
 		return nil, Invalid("The existing file is not valid UTF-8 JSON.")
 	}
 	if obj["match_id"] != mid || obj["source"] != Site+"/match/"+mid {
@@ -239,10 +244,10 @@ func existingMatch(path, mid string) (Object, error) {
 	}
 	for i, v := range people {
 		p := AsObject(v)
-		if p["seat"] != float64(i) || strings.TrimSpace(p.String("name")) == "" {
+		if !equalGameJSON(p["seat"], i) || strings.TrimSpace(p.String("name")) == "" {
 			return nil, Invalid("Invalid seat or player name in the existing file.")
 		}
-		if scores := last.Map("content"); scores != nil && !(Object{"score": p["score"]}).Equal(Object{"score": scores[strconv.Itoa(i)]}) {
+		if scores := last.Map("content"); scores != nil && !equalGameJSON(p["score"], scores[strconv.Itoa(i)]) {
 			return nil, Invalid("The existing scores do not match the final result.")
 		}
 	}
@@ -329,8 +334,10 @@ func (c *Client) DownloadMatches(dir string, ids []string) Object {
 			if ErrorCode(err) == "" {
 				reason = "Could not read or save the replay."
 			}
-			failures = append(failures, Object{"match_id": mid, "stage": stage, "reason": reason})
+			failure := Object{"match_id": mid, "stage": stage, "reason": reason}
+			failures = append(failures, failure)
 			if ErrorCode(err) == "RATE_LIMITED" {
+				failure.With(ErrorInfo(err))
 				remaining = items[i+1:]
 				break
 			}

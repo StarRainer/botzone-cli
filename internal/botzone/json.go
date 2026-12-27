@@ -1,0 +1,53 @@
+package botzone
+
+import (
+	"encoding/json"
+	"io"
+	"maps"
+	"math/big"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Keep the original number tokens in game data. A float64 cannot distinguish
+// adjacent large integers, including turn IDs and random seeds.
+func decodeGameJSON(raw string, dst any) bool {
+	d := json.NewDecoder(strings.NewReader(raw))
+	d.UseNumber()
+	return d.Decode(dst) == nil && d.Decode(new(any)) == io.EOF
+}
+
+func gameNumber(v any) (*big.Rat, bool) {
+	switch n := v.(type) {
+	case json.Number:
+		return new(big.Rat).SetString(n.String())
+	case int:
+		return big.NewRat(int64(n), 1), true
+	case float64:
+		return new(big.Rat).SetString(strconv.FormatFloat(n, 'g', -1, 64))
+	}
+	return nil, false
+}
+
+// Compare numeric values exactly while allowing different JSON spellings
+// of the same number (for example, 1 and 1.0).
+func equalGameJSON(a, b any) bool {
+	switch x := a.(type) {
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		return ok && maps.EqualFunc(x, y, equalGameJSON)
+	case []any:
+		y, ok := b.([]any)
+		return ok && slices.EqualFunc(x, y, equalGameJSON)
+	case json.Number, int, float64:
+		if a == b {
+			return true
+		}
+		left, ok := gameNumber(a)
+		right, valid := gameNumber(b)
+		return ok && valid && left.Cmp(right) == 0
+	default:
+		return a == b
+	}
+}

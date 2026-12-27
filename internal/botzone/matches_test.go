@@ -33,7 +33,9 @@ func TestRecentMatches(t *testing.T) {
 			return responseFor(200, encode(botDoc())), nil
 		}
 		if r.URL.Query().Get("startid") == testVersion {
-			return responseFor(429, ""), nil
+			resp := responseFor(429, "")
+			resp.Header.Set("Retry-After", "73")
+			return resp, nil
 		}
 		calls++
 		return responseFor(200, page), nil
@@ -52,7 +54,7 @@ func TestRecentMatches(t *testing.T) {
 	}
 	page += `<a href="/globalmatchlist?game=Amazons&amp;startid=` + testVersion + `">more</a>`
 	result, e = c.Matches("bot", testBot, 10, 0, "")
-	if e != nil || result["returned"] != 0 || result["stop_reason"] != "rate_limited" || result["next_before"] != testVersion {
+	if e != nil || result["returned"] != 0 || result["stop_reason"] != "rate_limited" || result["next_before"] != testVersion || result["retry_after"] != 73 || result["error_code"] != "RATE_LIMITED" {
 		t.Fatal(result, e)
 	}
 	page = strings.ReplaceAll(page, testVersion, testOther)
@@ -84,6 +86,63 @@ func TestReplayDetails(t *testing.T) {
 		}
 	}
 }
+func TestReplayNumbers(t *testing.T) {
+	const seed = `"seed":18446744073709551615`
+	const response = `"response":[9007199254740993,-9007199254740993]`
+	const score = `"score":9007199254740993`
+	const log = `[{"0":{` + response + `}},{"output":{"command":"finish","error":0,"display":{"error":-0.0},"content":{"0":9007199254740993,"1":0.0}}}]`
+	prefix, _, _ := strings.Cut(replayHTML(testMatch), "_rawLogJSON=")
+	prefix = strings.Replace(prefix, `"seed":1`, seed, 1) + "_rawLogJSON="
+	for _, raw := range []string{log, encode(log)} {
+		page := strings.Replace(matchHTML(testMatch), `class="score">2`, `class="score">9007199254740993`, 1)
+		c := offline(t, func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/match/"+testMatch {
+				return responseFor(200, prefix+raw+";"), nil
+			}
+			return responseFor(200, page), nil
+		})
+		detail, err := c.Match(testMatch, nil)
+		if err != nil || detail["judge_error"] != false || detail["warning"] != nil || players(detail)[0]["bot_id"] != testBot {
+			t.Fatal(detail, err)
+		}
+		dir := t.TempDir()
+		if result := c.DownloadMatches(dir, []string{testMatch}); result["downloaded"] != 1 {
+			t.Fatal(result)
+		}
+		path := filepath.Join(dir, testMatch+".json")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cached, err := existingMatch(path, testMatch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range []string{encode(detail), string(data), encode(cached)} {
+			for _, want := range []string{seed, response, score} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("lost %s in %s", want, text)
+				}
+			}
+		}
+		damaged := strings.Replace(string(data), score, `"score":9007199254740992`, 1)
+		if err := os.WriteFile(path, []byte(damaged), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := existingMatch(path, testMatch); err == nil {
+			t.Fatal("accepted adjacent but different scores")
+		}
+		page = strings.Replace(page, "9007199254740993", "9007199254740992", 1)
+		detail, err = c.Match(testMatch, nil)
+		if err != nil || detail["warning"] == nil || players(detail)[0]["bot_id"] != nil {
+			t.Fatal(detail, err)
+		}
+	}
+	if _, err := parseReplay(prefix+encode(log+" {}")+";", testMatch); err == nil {
+		t.Fatal("accepted trailing data in a stringified log")
+	}
+}
+
 func TestMatchFiles(t *testing.T) {
 	calls := 0
 	c := offline(t, func(r *http.Request) (*http.Response, error) {
@@ -94,7 +153,9 @@ func TestMatchFiles(t *testing.T) {
 		case "/globalmatchlist":
 			return responseFor(200, matchHTML(testMatch)), nil
 		case "/match/" + testOther:
-			return responseFor(429, ""), nil
+			resp := responseFor(429, "")
+			resp.Header.Set("Retry-After", "73")
+			return resp, nil
 		default:
 			t.Fatal("unexpected download")
 			return nil, nil
@@ -105,13 +166,17 @@ func TestMatchFiles(t *testing.T) {
 	if v["requested"] != 3 || v["failed"] != 1 || v["downloaded"] != 1 || v["duplicates"] != 1 || len(v["pending_ids"].([]string)) != 1 {
 		t.Fatal(v)
 	}
+	failure := v["failures"].([]Object)[0]
+	if failure["error_code"] != "RATE_LIMITED" || failure["http_status"] != 429 || failure["retry_after"] != 73 {
+		t.Fatal(failure)
+	}
 	v = c.DownloadMatches(dir, []string{testMatch})
 	if v["skipped"] != 1 || calls != 3 {
 		t.Fatal(v)
 	}
 	path := filepath.Join(dir, testMatch+".json")
 	data, _ := os.ReadFile(path)
-	for _, raw := range []string{"", strings.ReplaceAll(string(data), testMatch, testOther), strings.Replace(string(data), `"seat":0`, `"seat":1`, 1), strings.Replace(string(data), `"score":2`, `"score":9`, 1), strings.Replace(string(data), "Demo", `\ud800`, 1)} {
+	for _, raw := range []string{"", string(data) + " {}", strings.ReplaceAll(string(data), testMatch, testOther), strings.Replace(string(data), `"seat":0`, `"seat":1`, 1), strings.Replace(string(data), `"score":2`, `"score":9`, 1), strings.Replace(string(data), "Demo", `\ud800`, 1)} {
 		if e := os.WriteFile(path, []byte(raw), 0600); e != nil {
 			t.Fatal(e)
 		}

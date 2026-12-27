@@ -81,6 +81,19 @@ type fakePlayer struct{ calls int }
 func (p *fakePlayer) Decide(context.Context, string) (string, error) { p.calls++; return "PASS", nil }
 func (p *fakePlayer) Persistent() bool                               { return false }
 
+func TestSameMoveNumbers(t *testing.T) {
+	const prev = `{"turn":[9007199254740993],"x":1}`
+	if sameMove(prev, `{"x":1,"turn":[9007199254740992]}`) {
+		t.Fatal("adjacent large turn numbers were treated as duplicates")
+	}
+	if !sameMove(prev, `{"x":1.0, "turn": [9007199254740993]}`) {
+		t.Fatal("equivalent moves were treated as different turns")
+	}
+	if sameMove(prev, prev+" {}") {
+		t.Fatal("ignored trailing move data")
+	}
+}
+
 func TestRelayDelivery(t *testing.T) {
 	for _, scenario := range []string{"recovered", "same", "unknown", "unsent", "cancelled", "no-result"} {
 		t.Run(scenario, func(t *testing.T) {
