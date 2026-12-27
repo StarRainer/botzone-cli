@@ -10,30 +10,36 @@ import (
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
 )
 
-// Status reports local session sources and can remove the saved session.
-// Use Identity to check whether Botzone accepts the credentials.
-func Status(client *bz.Client, logout bool) (bz.Object, error) {
-	path := client.SessionFile()
-	if logout {
-		if err := client.Persistent(); err != nil {
-			return nil, err
-		}
-		if err := bz.RemoveFile(path); err != nil {
-			return nil, err
-		}
-		client.Cookie = ""
-	}
-	info, err := os.Lstat(path)
+// sessionSources reads local session metadata without fetching the credentials.
+func sessionSources(client *bz.Client) bz.Object {
+	info, err := os.Lstat(client.SessionFile())
 	_, external := os.LookupEnv("BOTZONE_COOKIE")
-	status := bz.Object{
+	return bz.Object{
 		"saved":         client.Home != "" && err == nil && info.Mode().IsRegular(),
 		"external":      external,
 		"authenticated": nil,
 	}
-	if !logout {
-		status["profile_redirected"] = bz.Redirected()
+}
+
+// Status inspects local session sources without changing them or going online.
+// Use Identity to verify the signed-in account.
+func Status(client *bz.Client) bz.Object {
+	status := sessionSources(client)
+	status["profile_redirected"] = bz.Redirected()
+	return status
+}
+
+// Logout clears the saved session and its in-memory copy. An environment
+// override remains available to the next command.
+func Logout(client *bz.Client) (bz.Object, error) {
+	if err := client.CheckProfilePath(); err != nil {
+		return nil, err
 	}
-	return status, nil
+	if err := bz.RemoveFile(client.SessionFile()); err != nil {
+		return nil, err
+	}
+	client.Cookie = ""
+	return sessionSources(client), nil
 }
 
 // Identity verifies the active session online and returns the signed-in account ID.
@@ -48,7 +54,7 @@ func Identity(client *bz.Client) (bz.Object, error) {
 // Login verifies the new session against the Bot listing before replacing
 // either the saved session or the one in use by the caller.
 func Login(client *bz.Client, email, password string) (bz.Object, error) {
-	if err := client.Persistent(); err != nil {
+	if err := client.CheckProfilePath(); err != nil {
 		return nil, err
 	}
 	if _, external := os.LookupEnv("BOTZONE_COOKIE"); external {

@@ -25,10 +25,13 @@ const JournalFormat = "botzone-v1"
 
 const PreviewLifetime = 600 // seconds
 
+// WriteOptions selects a preview by default. Applying a plan requires the account
+// ID to match the signed-in user. Reconciliation only verifies a previous write
+// and cannot be combined with --apply or a confirmation code.
 type WriteOptions struct {
-	Apply        string
-	Reconcile    bool
-	Confirmation string
+	ApplyAccountID string
+	Reconcile      bool
+	Confirmation   string
 }
 
 // RandomKey returns a hexadecimal confirmation code or request ID using the

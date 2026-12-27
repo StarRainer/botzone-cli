@@ -9,9 +9,9 @@ import (
 	"strings"
 )
 
-// Persistent rejects redirected or non-absolute profile paths. A different profile
+// CheckProfilePath rejects redirected or non-absolute profile paths. A different profile
 // can hide pending writes from earlier commands.
-func (c *Client) Persistent() error {
+func (c *Client) CheckProfilePath() error {
 	if Redirected() {
 		return Issue(
 			"WINDOWS_PROFILE_REDIRECTED", "environment",
@@ -50,7 +50,7 @@ func privateDir(path string, create bool) error {
 // AccountDirectory prepares a separate state directory for each account and operation
 // group, checking every directory on the way.
 func (c *Client) AccountDirectory(scope, accountID string) (string, error) {
-	if err := c.Persistent(); err != nil {
+	if err := c.CheckProfilePath(); err != nil {
 		return "", err
 	}
 	if !ValidID(accountID) || filepath.Base(scope) != scope {
@@ -180,7 +180,7 @@ func (c *Client) Credentials() (string, error) {
 	if value, ok := os.LookupEnv("BOTZONE_COOKIE"); ok {
 		return CheckCookie(strings.TrimSpace(value))
 	}
-	if err := c.Persistent(); err != nil {
+	if err := c.CheckProfilePath(); err != nil {
 		return "", err
 	}
 	data, err := ReadSecret(c.SessionFile())

@@ -74,7 +74,7 @@ func checkedKey(key string) (string, error) {
 // ConfigureKey saves or removes one account's key without following file links.
 // An environment override blocks saving but still allows removing the local file.
 func ConfigureKey(c *bz.Client, accountID string, remove bool, prompt KeyPrompt) (bz.Object, error) {
-	if err := c.Persistent(); err != nil {
+	if err := c.CheckProfilePath(); err != nil {
 		return nil, err
 	}
 	if accountID == "" {
@@ -207,7 +207,7 @@ func resolveLocalAI(c *bz.Client) (bz.Object, string, error) {
 		}
 		login = accountID
 	} else if accountID == "" || !external {
-		if err := c.Persistent(); err != nil {
+		if err := c.CheckProfilePath(); err != nil {
 			return nil, "", err
 		}
 		if accountID == "" {

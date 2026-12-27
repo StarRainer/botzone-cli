@@ -455,7 +455,7 @@ func Run(c *bz.Client, q Request) (bz.Object, error) {
 		return nil, err
 	}
 
-	accountID := q.Apply
+	accountID := q.ApplyAccountID
 	apply := accountID != ""
 	if !apply {
 		_, id, err := c.Listing("")
@@ -680,7 +680,7 @@ func upload(c *bz.Client, q Request, accountID, record string, preview *opstate.
 		return nil, err
 	}
 
-	apply := q.Apply != ""
+	apply := q.ApplyAccountID != ""
 	verification := "local_only"
 	if apply {
 		journal := meta.Clone().With(bz.Object{

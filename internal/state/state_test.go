@@ -113,7 +113,7 @@ func TestPreview(t *testing.T) {
 	if _, err := slot.Take("code"); bz.ErrorCode(err) != "PREVIEW_REQUIRED" {
 		t.Fatal(err)
 	}
-	options := WriteOptions{Apply: testsite.Account, Confirmation: "code"}
+	options := WriteOptions{ApplyAccountID: testsite.Account, Confirmation: "code"}
 	if err := open("one").Check(bz.Object{"target": 2}, options, nil); bz.ErrorCode(err) != "PREVIEW_MISMATCH" {
 		t.Fatal(err)
 	}

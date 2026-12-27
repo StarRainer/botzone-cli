@@ -76,7 +76,7 @@ func TestPrivateReplacement(t *testing.T) {
 	if e != nil || !bz.Same(plan["version_ids"], s.Versions) {
 		t.Fatal(plan, e)
 	}
-	del.Apply = testsite.Account
+	del.ApplyAccountID = testsite.Account
 	del.Confirmation = plan.String("confirmation")
 	if v, e := botapi.Change(c, del); e != nil || v["deleted"] != true {
 		t.Fatal(e, v)
@@ -89,7 +89,7 @@ func TestPrivateReplacement(t *testing.T) {
 	if _, e = botapi.Release(c, q); e != nil {
 		t.Fatal(e)
 	}
-	q.Apply = testsite.Account
+	q.ApplyAccountID = testsite.Account
 	if _, e = botapi.Release(c, q); bz.ErrorCode(e) != "SETTINGS_MISMATCH" {
 		t.Fatal(e)
 	}
@@ -106,7 +106,7 @@ func TestPrivateReplacement(t *testing.T) {
 	if _, e = botapi.Release(c, repair); e != nil {
 		t.Fatal(e)
 	}
-	repair.Apply = testsite.Account
+	repair.ApplyAccountID = testsite.Account
 	s.Lost["/mybots/modify"] = true
 	if _, e = botapi.Release(c, repair); bz.ErrorCode(e) != "WRITE_UNKNOWN" {
 		t.Fatal(e)
@@ -126,13 +126,13 @@ func TestPrivateReplacement(t *testing.T) {
 			t.Fatal(k, p, receipt)
 		}
 	}
-	join.Apply = testsite.Account
+	join.ApplyAccountID = testsite.Account
 	join.AcceptScoreReset = true
 	s.Lost["/mybots/rankbot"] = true
 	if _, e = Membership(c, join); bz.ErrorCode(e) != "WRITE_UNKNOWN" {
 		t.Fatal(e)
 	}
-	join.Apply = ""
+	join.ApplyAccountID = ""
 	join.AcceptScoreReset = false
 	join.Reconcile = true
 	if final, e := Membership(c, join); e != nil || final["latest_on_ladder"] != true {

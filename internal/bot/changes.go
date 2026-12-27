@@ -355,7 +355,7 @@ func Change(client *bz.Client, request Request) (bz.Object, error) {
 			return nil, err
 		}
 		var saved bz.Object
-		if request.Apply == "" {
+		if request.ApplyAccountID == "" {
 			err = slot.Begin(false)
 		} else {
 			saved, err = slot.Take(request.Confirmation)
@@ -370,7 +370,7 @@ func Change(client *bz.Client, request Request) (bz.Object, error) {
 		if err = ops.CheckTarget(client, target.dir, plan, "", ""); err != nil {
 			return nil, err
 		}
-		if request.Apply == "" {
+		if request.ApplyAccountID == "" {
 			if plan["confirmation_required"] == true {
 				prefix := "public"
 				if request.Action == "delete" {

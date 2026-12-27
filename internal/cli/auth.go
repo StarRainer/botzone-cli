@@ -25,7 +25,7 @@ BOTZONE_COOKIE takes precedence over a saved session.`
 
 	status := a.command(session, "status", "Inspect local session settings offline", 0, 0,
 		func(*cobra.Command, []string) (any, error) {
-			return auth.Status(a.client, false)
+			return auth.Status(a.client), nil
 		})
 	status.Long = `Check for a saved session or BOTZONE_COOKIE without connecting to Botzone.
 Run "botzone auth whoami" to verify that the session is still valid.`
@@ -39,7 +39,7 @@ when a command asks you to confirm the account for a change.`
 
 	logout := a.command(session, "logout", "Remove the saved local session", 0, 0,
 		func(*cobra.Command, []string) (any, error) {
-			return auth.Status(a.client, true)
+			return auth.Logout(a.client)
 		})
 	logout.Long = `Remove the saved session on this machine. This leaves BOTZONE_COOKIE,
 browser sessions and saved LocalAI keys unchanged.`
@@ -52,7 +52,7 @@ The CLI saves the session locally after verifying the account.`
 
 // login prompts for credentials only on a terminal and hides password input.
 func (a *app) login(cmd *cobra.Command, _ []string) (any, error) {
-	if err := a.client.Persistent(); err != nil {
+	if err := a.client.CheckProfilePath(); err != nil {
 		return nil, err
 	}
 	if _, external := os.LookupEnv("BOTZONE_COOKIE"); external {

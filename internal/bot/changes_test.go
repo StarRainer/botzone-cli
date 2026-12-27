@@ -26,7 +26,7 @@ func TestChangeSettings(t *testing.T) {
 			if e != nil || len(s.Posts) > 0 || plan["version_count"] != 1 {
 				t.Fatal(plan, e)
 			}
-			q.Apply = testsite.Account
+			q.ApplyAccountID = testsite.Account
 			if field == "delete" || field == "visibility" {
 				if _, e = Change(c, q); bz.ErrorCode(e) != "CONFIRMATION_REQUIRED" {
 					t.Fatal(e)
@@ -38,12 +38,12 @@ func TestChangeSettings(t *testing.T) {
 				t.Fatal(out, e)
 			}
 			if field != "delete" {
-				q.Apply = ""
+				q.ApplyAccountID = ""
 				q.Confirmation = ""
 				if plan, e = Change(c, q); e != nil || plan["change_required"] != false {
 					t.Fatal(plan, e)
 				}
-				q.Apply = testsite.Account
+				q.ApplyAccountID = testsite.Account
 				if out, e = Change(c, q); e != nil || out["changed"] != false || len(s.Posts) != 1 {
 					t.Fatal(out, e)
 				}
@@ -69,7 +69,7 @@ func TestBotChangeRecovery(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		q.Apply = testsite.Account
+		q.ApplyAccountID = testsite.Account
 		q.Confirmation = p.String("confirmation")
 		if _, e = Change(c, q); bz.ErrorCode(e) != "WRITE_UNKNOWN" {
 			t.Fatal(e)
@@ -77,7 +77,7 @@ func TestBotChangeRecovery(t *testing.T) {
 		if _, e = Change(c, q); bz.ErrorCode(e) != "PENDING_OPERATION" {
 			t.Fatal(e)
 		}
-		q.Apply = ""
+		q.ApplyAccountID = ""
 		q.Confirmation = ""
 		q.Reconcile = true
 		out, e := Change(c, q)
@@ -103,7 +103,7 @@ func TestBotChangeGuards(t *testing.T) {
 		if e != nil || p["confirmation_required"] != true {
 			t.Fatal(p, e)
 		}
-		q.Apply = testsite.Account
+		q.ApplyAccountID = testsite.Account
 		q.Confirmation = p.String("confirmation")
 		switch kind {
 		case "missing-control":

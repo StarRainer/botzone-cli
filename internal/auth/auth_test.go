@@ -37,7 +37,11 @@ func TestSession(t *testing.T) {
 	if cookie, err := client.Credentials(); cookie != "sid=external" || err != nil {
 		t.Fatal(err)
 	}
-	if status, err := Status(client, true); err != nil || status["external"] != true || status["saved"] != false {
+	client.Cookie = "sid=memory"
+	if status := Status(client); status["saved"] != true || client.Cookie != "sid=memory" {
+		t.Fatal("status changed the session")
+	}
+	if status, err := Logout(client); err != nil || client.Cookie != "" || status["external"] != true || status["saved"] != false {
 		t.Fatal(status, err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -51,10 +55,10 @@ func TestSession(t *testing.T) {
 	}
 	if runtime.GOOS == "windows" {
 		t.Setenv("LOCALAPPDATA", "C:\\#!Sandbox.TEST")
-		if status, err := Status(client, false); err != nil || status["profile_redirected"] != true {
-			t.Fatal(status, err)
+		if status := Status(client); status["profile_redirected"] != true {
+			t.Fatal(status)
 		}
-		if _, err := Status(client, true); bz.ErrorCode(err) != "WINDOWS_PROFILE_REDIRECTED" {
+		if _, err := Logout(client); bz.ErrorCode(err) != "WINDOWS_PROFILE_REDIRECTED" {
 			t.Fatal(err)
 		}
 		if _, err := client.AccountDirectory("bot", testsite.Account); bz.ErrorCode(err) != "WINDOWS_PROFILE_REDIRECTED" {

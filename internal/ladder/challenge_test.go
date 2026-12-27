@@ -181,7 +181,7 @@ func TestManualChallenge(t *testing.T) {
 			if e != nil || plan["ready"] != true || len(s.Posts) != 0 {
 				t.Fatal(e, plan)
 			}
-			q.Apply = testsite.Account
+			q.ApplyAccountID = testsite.Account
 			q.Wait = 1
 			switch scenario {
 			case "wrong-version":
@@ -236,7 +236,7 @@ func TestManualChallenge(t *testing.T) {
 				if _, e = Challenge(c, q); bz.ErrorCode(e) != "PENDING_OPERATION" {
 					t.Fatal(e)
 				}
-				q.Apply = ""
+				q.ApplyAccountID = ""
 				q.Choice = ""
 				q.Reconcile = true
 				checkLater = false

@@ -343,7 +343,7 @@ func submitChallenge(c *bz.Client, q Request, target ladderTarget) (bz.Object, e
 // Challenge submits at most once. Reconciliation checks the recorded request
 // against match history without starting another match.
 func Challenge(c *bz.Client, q Request) (bz.Object, error) {
-	if q.Wait > 300 || (q.Wait != 0 && q.Apply == "" && !q.Reconcile) {
+	if q.Wait > 300 || (q.Wait != 0 && q.ApplyAccountID == "" && !q.Reconcile) {
 		return nil, bz.Invalid("Use --wait only with --apply or --reconcile, up to 300 seconds.")
 	}
 	if q.Wait == 0 {
@@ -355,7 +355,7 @@ func Challenge(c *bz.Client, q Request) (bz.Object, error) {
 		switch {
 		case q.Reconcile:
 			result, err = follow(c, q, target, target.original)
-		case q.Apply != "":
+		case q.ApplyAccountID != "":
 			result, err = submitChallenge(c, q, target)
 		default:
 			result, err = opponents(c, target.html, target.accountID, q)

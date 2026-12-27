@@ -346,7 +346,7 @@ func Release(client *bz.Client, request Request) (bz.Object, error) {
 		if err != nil {
 			return nil, err
 		}
-		if request.Apply == "" {
+		if request.ApplyAccountID == "" {
 			if err = slot.Begin(false); err != nil {
 				return nil, err
 			}
@@ -360,7 +360,7 @@ func Release(client *bz.Client, request Request) (bz.Object, error) {
 		}
 		if plan["open_source"] == true && !request.Public {
 			warning := "This Bot's source is public. Obtain separate approval for public release, then preview again with --public."
-			if request.Apply != "" {
+			if request.ApplyAccountID != "" {
 				return nil, bz.Invalid(warning)
 			}
 			return plan.With(bz.Object{
@@ -370,7 +370,7 @@ func Release(client *bz.Client, request Request) (bz.Object, error) {
 				"warning":         warning,
 			}), nil
 		}
-		if request.Apply == "" {
+		if request.ApplyAccountID == "" {
 			if err = slot.Save(plan, nil); err != nil {
 				return nil, err
 			}

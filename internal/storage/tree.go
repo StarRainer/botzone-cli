@@ -150,7 +150,7 @@ func removeTree(c *bz.Client, root string, t tree, dest string) error {
 // treeOperation previews or applies a copy, move, rename or deletion.
 // A move or rename must verify both trees before removing the source.
 func treeOperation(c *bz.Client, q Request, preview *opstate.Preview) (bz.Object, error) {
-	apply := q.Apply != ""
+	apply := q.ApplyAccountID != ""
 	if q.Action == "delete" {
 		t, err := snapshot(c, q.Remote)
 		if err != nil {

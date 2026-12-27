@@ -130,7 +130,7 @@ func TestLadderSwitch(t *testing.T) {
 				if e != nil || plan["score_reset_risk"] != true || len(s.Posts) > 0 {
 					t.Fatal(plan, e)
 				}
-				q.Apply = testsite.Account
+				q.ApplyAccountID = testsite.Account
 				q.AcceptScoreReset = scenario != "missing-risk"
 				switch scenario {
 				case "version":
@@ -155,7 +155,7 @@ func TestLadderSwitch(t *testing.T) {
 					if _, e = botapi.Change(c, botapi.Request{Action: "delete", BotID: testsite.Bot}); bz.ErrorCode(e) != "PENDING_OPERATION" {
 						t.Fatal(e)
 					}
-					q.Apply = ""
+					q.ApplyAccountID = ""
 					q.Reconcile = true
 					q.AcceptScoreReset = false
 					out, e = Membership(c, q)

@@ -22,7 +22,7 @@ func TestStorageProcessLock(t *testing.T) {
 		// Each process sees the same empty remote directory. Only the shared
 		// on-disk state can prevent an unauthorized or repeated POST.
 		c.Home = home
-		q.Apply = testsite.Account
+		q.ApplyAccountID = testsite.Account
 		result, err := Run(c, q)
 		code := bz.ErrorCode(err)
 		switch {

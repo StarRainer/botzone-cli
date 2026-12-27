@@ -148,10 +148,10 @@ func ladderCompatible(a, b bz.Object) bool {
 // withLadder holds the Bot and ladder locks through verification so a competing Bot
 // change cannot invalidate the version being checked.
 func withLadder(c *bz.Client, q Request, fn func(ladderTarget) (bz.Object, error)) (bz.Object, error) {
-	if err := c.Persistent(); err != nil {
+	if err := c.CheckProfilePath(); err != nil {
 		return nil, err
 	}
-	target := ladderTarget{accountID: q.Apply}
+	target := ladderTarget{accountID: q.ApplyAccountID}
 	var err error
 	if target.accountID == "" {
 		target.html, target.accountID, err = c.Listing("")
@@ -179,7 +179,7 @@ func withLadder(c *bz.Client, q Request, fn func(ladderTarget) (bz.Object, error
 	}
 	defer botLock.Close()
 
-	if q.Apply != "" {
+	if q.ApplyAccountID != "" {
 		target.html, _, err = c.Listing(target.accountID)
 		if err != nil {
 			return nil, err
@@ -215,7 +215,7 @@ func withLadder(c *bz.Client, q Request, fn func(ladderTarget) (bz.Object, error
 		if err != nil {
 			return nil, err
 		}
-		if q.Apply != "" {
+		if q.ApplyAccountID != "" {
 			target.original, err = target.slot.Take("")
 		} else {
 			err = target.slot.Begin(true)
@@ -300,7 +300,7 @@ func confirmSwitch(c *bz.Client, target ladderTarget, q Request, plan bz.Object,
 
 // Membership previews, applies or verifies a change in ladder participation.
 func Membership(c *bz.Client, q Request) (bz.Object, error) {
-	if q.AcceptScoreReset && q.Apply == "" {
+	if q.AcceptScoreReset && q.ApplyAccountID == "" {
 		return nil, bz.Invalid("Use --accept-score-reset only with --apply ACCOUNT_ID.")
 	}
 	return withLadder(c, q, func(target ladderTarget) (bz.Object, error) {
@@ -314,17 +314,17 @@ func Membership(c *bz.Client, q Request) (bz.Object, error) {
 		}
 		desired := q.Action == "join"
 		change := plan["ranked"] != desired
-		if q.Apply != "" && !target.original.Equal(plan) {
+		if q.ApplyAccountID != "" && !target.original.Equal(plan) {
 			return nil, bz.Invalid("The target, version or status differs from the preview. Preview again.")
 		}
-		if q.Apply == "" {
+		if q.ApplyAccountID == "" {
 			if err = target.slot.Save(plan, ladderCompatible); err != nil {
 				return nil, err
 			}
 		}
-		if q.Apply == "" || !change {
+		if q.ApplyAccountID == "" || !change {
 			return result.With(bz.Object{
-				"dry_run":          q.Apply == "",
+				"dry_run":          q.ApplyAccountID == "",
 				"change_required":  change,
 				"changed":          false,
 				"score_reset_risk": change,

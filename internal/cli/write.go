@@ -29,19 +29,19 @@ Use --reconcile without --apply to verify. Do not resubmit.`
 // writeOptions validates the account, confirmation and recovery flags together.
 func writeOptions(cmd *cobra.Command, confirmation string) (state.WriteOptions, error) {
 	options := state.WriteOptions{
-		Apply:        value(cmd, "apply"),
-		Reconcile:    enabled(cmd, "reconcile"),
-		Confirmation: confirmation,
+		ApplyAccountID: value(cmd, "apply"),
+		Reconcile:      enabled(cmd, "reconcile"),
+		Confirmation:   confirmation,
 	}
 	if cmd.Flags().Changed("apply") {
-		if err := validateID(options.Apply); err != nil {
+		if err := validateID(options.ApplyAccountID); err != nil {
 			return options, err
 		}
 	}
-	if options.Apply != "" && options.Reconcile {
+	if options.ApplyAccountID != "" && options.Reconcile {
 		return options, Usage("Do not combine --reconcile and --apply.")
 	}
-	if confirmation != "" && options.Apply == "" {
+	if confirmation != "" && options.ApplyAccountID == "" {
 		return options, Usage("Use a confirmation code only with --apply ACCOUNT_ID.")
 	}
 	return options, nil

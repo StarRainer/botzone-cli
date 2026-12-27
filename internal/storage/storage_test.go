@@ -130,12 +130,12 @@ func TestStorageLifecycle(t *testing.T) {
 	if e != nil || site.posts != 0 || plan["dry_run"] != true || plan["verified"] != false {
 		t.Fatal(plan, e)
 	}
-	q.Apply = testsite.Account
+	q.ApplyAccountID = testsite.Account
 	result, e := Run(c, q)
 	if e != nil || site.posts != 3 || result["verified"] != true || !bytes.Equal(site.files[q.Remote], data) {
 		t.Fatal(result, e)
 	}
-	q.Apply = ""
+	q.ApplyAccountID = ""
 	v, e := Run(c, q)
 	if e != nil || v["reused"] != true || v["bytes_required"] != 0 {
 		t.Fatal(v, e)
@@ -168,7 +168,7 @@ func TestStorageRecovery(t *testing.T) {
 	if _, e := Run(c, q); e != nil {
 		t.Fatal(e)
 	}
-	q.Apply = testsite.Account
+	q.ApplyAccountID = testsite.Account
 	if _, e := Run(c, q); bz.ErrorCode(e) != "WRITE_UNKNOWN" || site.posts != 1 {
 		t.Fatal(e)
 	}
@@ -180,7 +180,7 @@ func TestStorageRecovery(t *testing.T) {
 		t.Fatal(v, e)
 	}
 	q.Action = "verify"
-	q.Apply = ""
+	q.ApplyAccountID = ""
 	site.files["a"] = []byte("other")
 	os.WriteFile(p, site.files["a"], 0600)
 	if _, e = Run(c, q); bz.ErrorCode(e) != "UPLOAD_MISMATCH" {
@@ -222,7 +222,7 @@ func TestStorageTree(t *testing.T) {
 			if e != nil || site.posts > 0 || v["bytes"] != 3 {
 				t.Fatal(v, e)
 			}
-			q.Apply = testsite.Account
+			q.ApplyAccountID = testsite.Account
 			if action == "delete" {
 				if _, e = Run(c, q); bz.ErrorCode(e) != "CONFIRMATION_REQUIRED" || site.posts > 0 {
 					t.Fatal(e)
@@ -272,7 +272,7 @@ func TestStoragePathsAndStaleParent(t *testing.T) {
 		t.Fatal(e)
 	}
 	delete(site.folders, "dir")
-	q.Apply = testsite.Account
+	q.ApplyAccountID = testsite.Account
 	if _, e := Run(c, q); e == nil || site.posts > 0 {
 		t.Fatal("recreated disappeared parent")
 	}
@@ -306,7 +306,7 @@ func TestStorageRequiresVerifiedDestination(t *testing.T) {
 					if _, e := Run(c, request); e != nil {
 						t.Fatal(e)
 					}
-					request.Apply = testsite.Account
+					request.ApplyAccountID = testsite.Account
 				}
 				reads := 0
 				site.render = func(dir, page string) string {
@@ -364,7 +364,7 @@ func TestStorageVerifyCommand(t *testing.T) {
 			if _, e := Run(c, q); e != nil {
 				t.Fatal(e)
 			}
-			q.Apply = testsite.Account
+			q.ApplyAccountID = testsite.Account
 			_, e := Run(c, q)
 			if bz.ErrorCode(e) != "WRITE_UNKNOWN" || site.posts != 1 {
 				t.Fatal(e)

@@ -43,5 +43,5 @@ func (a *app) editProfile(cmd *cobra.Command, args []string) (any, error) {
 	if args[0] != "nickname" && args[0] != "avatar" {
 		return nil, Usage("Choose nickname or avatar.")
 	}
-	return profile.Edit(a.client, args[0], args[1], options.Apply)
+	return profile.Edit(a.client, args[0], args[1], options.ApplyAccountID)
 }

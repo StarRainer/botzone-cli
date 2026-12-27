@@ -81,7 +81,7 @@ func TestVerifiedRelease(t *testing.T) {
 		if p, err := Release(c, q); err != nil || p["ready_to_submit"] != true {
 			t.Fatal(p, err)
 		}
-		q.Apply = testsite.Account
+		q.ApplyAccountID = testsite.Account
 		result, err := Release(c, q)
 		if err != nil ||
 			result["status"] != "verified" ||
@@ -108,7 +108,7 @@ func TestLostRelease(t *testing.T) {
 	if _, err := Release(c, q); err != nil {
 		t.Fatal(err)
 	}
-	q.Apply = testsite.Account
+	q.ApplyAccountID = testsite.Account
 	_, err := Release(c, q)
 	if bz.ErrorCode(err) != "WRITE_UNKNOWN" {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ func TestLostRelease(t *testing.T) {
 	}
 	os.Remove(q.Source)
 	q.Reconcile = true
-	q.Apply = ""
+	q.ApplyAccountID = ""
 	result, err := Release(c, q)
 	if err != nil || result["reconciled"] != true || len(s.Posts) != 1 {
 		t.Fatal(result, err)
@@ -151,7 +151,7 @@ func TestRepair(t *testing.T) {
 		if _, err := Release(c, q); err != nil {
 			t.Fatal(err)
 		}
-		q.Apply = testsite.Account
+		q.ApplyAccountID = testsite.Account
 		_, err := Release(c, q)
 		if bz.ErrorCode(err) != "SETTINGS_MISMATCH" || bz.Report(err)["repairable"] != true {
 			t.Fatal(bz.Report(err))
@@ -161,7 +161,7 @@ func TestRepair(t *testing.T) {
 		if err != nil || v["confirmation_required"] != public || v["action"] != "repair" {
 			t.Fatal(v, err)
 		}
-		repair.Apply = testsite.Account
+		repair.ApplyAccountID = testsite.Account
 		if public {
 			if _, err = Release(c, repair); bz.ErrorCode(err) != "CONFIRMATION_REQUIRED" {
 				t.Fatal(err)
@@ -185,7 +185,7 @@ func TestReleaseConflict(t *testing.T) {
 			if _, err := Release(c, q); err != nil {
 				t.Fatal(err)
 			}
-			q.Apply = testsite.Account
+			q.ApplyAccountID = testsite.Account
 			switch kind {
 			case "rejected":
 				s.Replies["/mybots/create"] = `{"success":false,"reason":"private-fixture-data"}`
@@ -203,7 +203,7 @@ func TestReleaseConflict(t *testing.T) {
 				if _, err := Release(c, q); bz.ErrorCode(err) != "WRITE_UNKNOWN" {
 					t.Fatal(err)
 				}
-				q.Apply = ""
+				q.ApplyAccountID = ""
 				q.Reconcile = true
 				switch kind {
 				case "source":
@@ -247,7 +247,7 @@ func TestPublicGuard(t *testing.T) {
 	if err != nil || plan["ready_to_submit"] != false {
 		t.Fatal(plan, err)
 	}
-	q.Apply = testsite.Account
+	q.ApplyAccountID = testsite.Account
 	if _, err = Release(c, q); err == nil || len(s.Posts) != 0 {
 		t.Fatal(err)
 	}

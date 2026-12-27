@@ -358,7 +358,7 @@ func repair(client *bz.Client, target botTarget, request Request) (bz.Object, er
 		return nil, err
 	}
 	var old bz.Object
-	if request.Apply == "" {
+	if request.ApplyAccountID == "" {
 		err = slot.Begin(false)
 	} else if state["repair_status"] != "sending" && state["repair_status"] != "submitted" {
 		old, err = slot.Take(request.Confirmation)
@@ -388,7 +388,7 @@ func repair(client *bz.Client, target botTarget, request Request) (bz.Object, er
 	if err != nil {
 		return nil, err
 	}
-	if request.Apply == "" {
+	if request.ApplyAccountID == "" {
 		warning := "Restore the planned runtime settings for all versions."
 		if plan["confirmation_required"] == true {
 			plan.With(bz.Object{

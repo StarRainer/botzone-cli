@@ -222,7 +222,7 @@ func (p *Preview) Take(confirmation string) (bz.Object, error) {
 // Check saves a dry run or consumes an approved preview and compares it with the
 // current plan. A successful comparison invalidates all previews for the target.
 func (p *Preview) Check(plan bz.Object, options WriteOptions, match Compatible) error {
-	if options.Apply == "" {
+	if options.ApplyAccountID == "" {
 		return p.Save(plan, nil)
 	}
 	approved, err := p.Take(options.Confirmation)

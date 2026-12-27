@@ -120,7 +120,7 @@ type botTarget struct {
 // withBot holds the account lock while loading the operation record and running the
 // handler. A new Bot has no ID yet, so creation records use the game and name.
 func withBot(client *bz.Client, request Request, run func(botTarget) (bz.Object, error)) (bz.Object, error) {
-	target := botTarget{accountID: request.Apply}
+	target := botTarget{accountID: request.ApplyAccountID}
 	var err error
 	if target.accountID == "" {
 		target.html, target.accountID, err = client.Listing("")
@@ -137,7 +137,7 @@ func withBot(client *bz.Client, request Request, run func(botTarget) (bz.Object,
 		return nil, err
 	}
 	defer lock.Close()
-	if request.Apply != "" {
+	if request.ApplyAccountID != "" {
 		target.html, _, err = client.Listing(target.accountID)
 		if err != nil {
 			return nil, err
