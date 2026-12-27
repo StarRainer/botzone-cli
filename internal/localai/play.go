@@ -66,37 +66,6 @@ func lineup(c *bz.Client, game bz.Object, players []string) ([]bz.Object, error)
 	return seats, nil
 }
 
-// localResult checks the reported lineup and ranks players by their final scores.
-// An aborted match has no rank, and only two-player matches report a win, loss or draw.
-func localResult(seat, playerCount int, event localEvent) (bz.Object, error) {
-	if len(event.scores) == 0 {
-		return bz.Object{"result": "aborted", "scores": []float64{}, "rank": nil}, nil
-	}
-	if seat != event.seat || len(event.scores) != playerCount {
-		return nil, bz.Invalid("The reported seat or player count differs from the initial lineup. Check the replay.")
-	}
-
-	// Equal scores share a rank. Only two-player results map to win, loss or draw.
-	rank := 1
-	for _, score := range event.scores {
-		if score > event.scores[seat] {
-			rank++
-		}
-	}
-	result := "finished"
-	if playerCount == 2 {
-		switch {
-		case event.scores[seat] > event.scores[1-seat]:
-			result = "win"
-		case rank == 2:
-			result = "loss"
-		default:
-			result = "draw"
-		}
-	}
-	return bz.Object{"result": result, "rank": rank, "scores": event.scores}, nil
-}
-
 // sameMove compares requests after an uncertain delivery.
 // It ignores JSON formatting or simple I/O spacing to detect repeated turns.
 func sameMove(previous, current string) bool {
@@ -135,7 +104,13 @@ func (r *localRelay) next(previous, reply string) (localEvent, error) {
 		if err := r.api.ctx.Err(); err != nil {
 			return empty, err
 		}
-		event, err := r.api.poll(r.matchID, reply)
+		var event localEvent
+		var err error
+		if reply == "" {
+			event, err = r.api.poll(r.matchID)
+		} else {
+			event, err = r.api.sendReplyAndPoll(r.matchID, reply)
+		}
 		switch err {
 		case notSent:
 			continue

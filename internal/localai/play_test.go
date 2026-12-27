@@ -3,6 +3,7 @@ package localai
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -38,22 +39,22 @@ func TestParsePoll(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		scores []float64
+		scores []json.Number
 		result string
 		rank   any
 	}{
-		{[]float64{}, "aborted", nil},
-		{[]float64{1, 2}, "loss", 2},
-		{[]float64{2, 1}, "win", 1},
-		{[]float64{1, 1}, "draw", 1},
-		{[]float64{4, 1, 5, 4}, "finished", 2},
+		{[]json.Number{}, "aborted", nil},
+		{[]json.Number{"1", "2"}, "loss", 2},
+		{[]json.Number{"2", "1"}, "win", 1},
+		{[]json.Number{"1", "1"}, "draw", 1},
+		{[]json.Number{"4", "1", "5", "4"}, "finished", 2},
 	} {
 		out, err := localResult(0, len(tc.scores), localEvent{scores: tc.scores})
 		if err != nil || out["result"] != tc.result || out["rank"] != tc.rank {
 			t.Fatal(out, err)
 		}
 	}
-	if _, err = localResult(0, 2, localEvent{seat: 1, scores: []float64{2, 1}}); err == nil {
+	if _, err = localResult(0, 2, localEvent{seat: 1, scores: []json.Number{"2", "1"}}); err == nil {
 		t.Fatal("wrong seat")
 	}
 }
@@ -93,7 +94,7 @@ func TestLocalAccess(t *testing.T) {
 					code = "WRITE_UNKNOWN"
 				}
 			} else {
-				_, err = api.poll(testsite.Match, "")
+				_, err = api.poll(testsite.Match)
 			}
 			info := bz.Report(err)
 			if bz.ErrorCode(err) != code || info["retry_after"] != tc.delay ||

@@ -2,9 +2,9 @@ package localai
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -28,7 +28,7 @@ type localAPI struct {
 type localEvent struct {
 	move   string
 	seat   int
-	scores []float64 // nil means no result, an empty slice means aborted
+	scores []json.Number // nil means no result, an empty slice means aborted
 }
 
 var (
@@ -82,10 +82,10 @@ func parsePoll(body, matchID string) (localEvent, error) {
 			(scoreCount > 0 && (seat < 0 || seat >= scoreCount)) {
 			return event, bad
 		}
-		scores := make([]float64, scoreCount)
+		scores := make([]json.Number, scoreCount)
 		for j, v := range parts[3:] {
-			value, err := strconv.ParseFloat(v, 64)
-			if err != nil || math.IsInf(value, 0) || math.IsNaN(value) {
+			value, ok := parseScore(v)
+			if !ok {
 				return event, bad
 			}
 			scores[j] = value
@@ -258,14 +258,28 @@ func (api *localAPI) create(game string, seats []bz.Object) (string, error) {
 	return matchID, nil
 }
 
-// poll reads the current match event, optionally sending a reply in the same request.
-func (api *localAPI) poll(matchID, reply string) (localEvent, error) {
-	if !bz.ValidID(matchID) || (reply != "" && !printable(reply)) {
+// poll requests the next event without sending a move. It is safe after a
+// previous reply may already have reached the server.
+func (api *localAPI) poll(matchID string) (localEvent, error) {
+	return api.fetchEvent(matchID, http.Header{})
+}
+
+// sendReplyAndPoll submits a move as part of the event request. Retrying the
+// same reply is allowed only after a confirmed pre-send failure.
+func (api *localAPI) sendReplyAndPoll(matchID, reply string) (localEvent, error) {
+	if !printable(reply) {
 		return localEvent{}, bz.Invalid("Invalid LocalAI request.")
 	}
 	headers := http.Header{}
-	if reply != "" {
-		headers.Set("X-Match-"+matchID, reply)
+	headers.Set("X-Match-"+matchID, reply)
+	return api.fetchEvent(matchID, headers)
+}
+
+// fetchEvent validates the match ID before using the transport and extracts
+// just this match from the batch returned by the server.
+func (api *localAPI) fetchEvent(matchID string, headers http.Header) (localEvent, error) {
+	if !bz.ValidID(matchID) {
+		return localEvent{}, bz.Invalid("Invalid LocalAI request.")
 	}
 	body, err := api.request(matchID, headers)
 	if err != nil {

@@ -1,3 +1,6 @@
+// Package engine runs a trusted local Bot process and translates its standard
+// I/O to and from the LocalAI protocol. The localai package owns the online
+// match and supplies one turn at a time to Engine.Decide.
 package engine
 
 import (

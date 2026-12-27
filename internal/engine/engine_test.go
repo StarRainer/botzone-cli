@@ -89,7 +89,12 @@ func TestPersistentJSONTurn(t *testing.T) {
 	}
 }
 
-const helperEnv = "GO_TEST_BOTZONE_ENGINE_MODE"
+// Keep the fixture independent of the engine's parser and output limit.
+const (
+	helperEnv    = "GO_TEST_BOTZONE_ENGINE_MODE"
+	turnMarker   = ">>>BOTZONE_REQUEST_KEEP_RUNNING<<<"
+	maxTurnBytes = 256 * 1024
+)
 
 // TestMain runs the suite or acts as its child engine in the requested mode.
 // Child modes check that the relay stripped Botzone variables before launch.
@@ -104,7 +109,7 @@ func TestMain(m *testing.M) {
 	}
 	if mode == "worker" {
 		// Only the worker can acknowledge startup and keep the pipe open.
-		fmt.Println("first\n" + marker)
+		fmt.Println("first\n" + turnMarker)
 		time.Sleep(time.Minute)
 		fmt.Println("worker outlived the test")
 		os.Exit(1)
@@ -122,15 +127,15 @@ func TestMain(m *testing.M) {
 				os.Exit(1)
 			}
 		}
-		fmt.Println("first\n" + marker)
+		fmt.Println("first\n" + turnMarker)
 		if in.Scan() && in.Text() == "next" {
-			fmt.Println("second\n" + marker)
+			fmt.Println("second\n" + turnMarker)
 		}
 		time.Sleep(time.Minute)
 	case "json":
 		fmt.Println(`{"response":"PASS"}`)
 	case "early":
-		fmt.Println("first\n" + marker)
+		fmt.Println("first\n" + turnMarker)
 	case "hang":
 		time.Sleep(time.Minute)
 	case "wrapper":
@@ -142,10 +147,14 @@ func TestMain(m *testing.M) {
 		}
 	case "error":
 		os.Exit(1)
+	case "limit":
+		// A turn includes the reply, debug text and both line endings.
+		fmt.Print("move\n")
+		fmt.Println(strings.Repeat("x", maxTurnBytes-len("move\n\n")))
 	case "size":
-		fmt.Println(strings.Repeat("x", outputLimit+1))
+		fmt.Println(strings.Repeat("x", maxTurnBytes))
 	case "bad":
-		fmt.Print("move\n" + marker)
+		fmt.Print("move\n" + turnMarker)
 	}
 	os.Exit(0)
 }
@@ -168,7 +177,7 @@ func TestNativeProcess(t *testing.T) {
 	}
 	t.Setenv("BOTZONE_ENGINE_SENTINEL", "sentinel")
 	t.Setenv("Botzone_Mixed_Case", "sentinel")
-	for _, mode := range []string{"once", "persistent", "early", "json", "error", "bad", "size", "hang", "wrapper"} {
+	for _, mode := range []string{"once", "persistent", "early", "json", "error", "bad", "limit", "size", "hang", "wrapper"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv(helperEnv, mode)
 			protocol := "simple"
@@ -185,6 +194,10 @@ func TestNativeProcess(t *testing.T) {
 
 			out, err := bot.Decide(ctx, request)
 			switch mode {
+			case "limit":
+				if err != nil || out != "move" {
+					t.Fatalf("turn at limit: got %d bytes, err %v", len(out), err)
+				}
 			case "once":
 				if err != nil || out != "response" || bot.Persistent() {
 					t.Fatal(out, err)
@@ -213,8 +226,14 @@ func TestNativeProcess(t *testing.T) {
 					t.Fatal(out, err)
 				}
 			default:
-				if err == nil {
-					t.Fatal(mode, "accepted")
+				want := map[string]string{
+					"error": "exited abnormally",
+					"bad":   "marker with a newline",
+					"size":  "too much output",
+					"hang":  "timed out",
+				}[mode]
+				if want == "" || err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("expected %q diagnostic, got %v", want, err)
 				}
 			}
 		})

@@ -1,5 +1,3 @@
-// Package engine runs a trusted local Bot and translates its standard I/O
-// to and from the LocalAI protocol.
 package engine
 
 import (
