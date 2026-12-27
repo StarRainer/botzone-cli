@@ -76,6 +76,12 @@ go build ./cmd/botzone
 
 修改后重新构建，在临时项目里验证首次安装、重复安装和更新。运行 `go test ./skills/... ./internal/skill ./internal/cli` 检查元数据、链接、备份与命令示例。需要验证助手能否选对指南时，按[任务评测题](skills/testdata/discovery.md)在新会话中离线抽查。评测题不会随 CLI 分发。
 
+## 提交 Pull Request
+
+标题采用 `type(scope): summary`，范围可省略，例如 `fix(matches): preserve the replay ID`。按 [PR 模板](.github/pull_request_template.md) 填写 `Summary`、`Changes` 和 `Testing`。简要写出用户遇到的问题、受影响的命令和已完成的验证。未运行的检查也请说明原因。涉及兼容性时，注明参数、JSON 字段、退出码和本地记录的变化。
+
+请勿提交编译产物。发布包和本地构建应留在 Git 之外。可在仓库根目录用 Bash 运行 `bash .github/scripts/check-artifacts.sh`，检查 Git 跟踪的路径和工作区文件头。如果发现安全问题，请按[安全报告指南](.github/SECURITY.md)私下反馈。
+
 ## 本地检查
 
 ```sh
@@ -89,6 +95,8 @@ go test -count=1 -shuffle=on ./...
 
 `gofmt -l` 和 `go mod tidy -diff` 应无输出。在支持竞态检测且有 C 编译器的环境中，再运行 `go test -race -count=1 ./...`。
 
-[离线检查工作流](.github/workflows/test.yml) 在 Windows、Linux 和 macOS 上安装并启动 CLI，核对帮助、退出码与输出流，然后运行离线测试。Linux 另做模块、格式、静态检查和[跨包覆盖率汇总](.github/scripts/coverage.sh)，并用稳定版 Go 运行竞态检测。
+[离线检查工作流](.github/workflows/ci.yml) 在 Windows、Linux 和 macOS 上安装并启动 CLI，核对帮助、退出码与输出流，然后运行离线测试。Linux 另做模块、格式、静态检查和[跨包覆盖率汇总](.github/scripts/coverage.sh)，并用稳定版 Go 运行竞态检测。
+
+[PR 检查](.github/workflows/pr-check.yml)只读取标题和描述，不执行提交中的代码。[安全检查](.github/workflows/security.yml)使用稳定版 Go 和 `govulncheck` 扫描 Linux、Windows 和 macOS 的代码。它需要访问 Go 漏洞库，独立于离线测试运行。[Dependabot](.github/dependabot.yml) 每周分别检查 Go 模块和 GitHub Actions 版本。
 
 [原指南的 90 个示例](internal/cli/testdata/commands.jsonl) 用于检查 45 个平台操作的路由和参数。[Skill 示例测试](internal/cli/skill_examples_test.go) 另从内置指南读取命令，验证每个操作都有示例，支持回查的操作也有对应的 `--reconcile` 示例。[写操作测试](internal/cli/write_test.go) 会执行真实处理函数，使用本机模拟站点验证预览、提交中断和核实命令。

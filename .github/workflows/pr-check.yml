@@ -1,0 +1,50 @@
+name: PR checks
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: pr-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  description:
+    name: PR title and description
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+
+    steps:
+      # Read the event as data. No checkout, token or network access is needed.
+      - name: Check the title and required sections
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+          const pr = event.pull_request;
+          if (pr.user.login === 'dependabot[bot]') {
+            console.log('Dependabot supplies its own dependency update template.');
+            process.exit(0);
+          }
+
+          if (!/^[a-z][a-z0-9-]*(\([^()\r\n]+\))?!?: \S/.test(pr.title)) {
+            console.error('Use a title such as "fix(matches): preserve the replay ID".');
+            process.exitCode = 1;
+          }
+
+          const text = (pr.body || '').replace(/<!--[\s\S]*?-->/g, '').replace(/\r/g, '');
+          const sections = text.split(/^##[ \t]+/m).slice(1);
+          for (const heading of ['Summary', 'Changes', 'Testing']) {
+            const filled = sections.some(section => {
+              const [title, ...lines] = section.split('\n');
+              return title.trim() === heading && lines.join('\n').trim() !== '';
+            });
+            if (!filled) {
+              console.error('Add content under ## ' + heading + '.');
+              process.exitCode = 1;
+            }
+          }
+          NODE

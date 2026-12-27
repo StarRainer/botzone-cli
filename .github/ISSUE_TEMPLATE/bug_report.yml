@@ -1,0 +1,50 @@
+name: 缺陷报告
+description: 报告 CLI 命令、安装或 Botzone Skill 的异常
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这里的内容会公开。安全漏洞请按[安全报告指南](https://github.com/StarRainer/botzone-cli/security/policy)私下反馈。
+        不要粘贴密码、Cookie、密钥、确认码、私有源码、完整回执或未经脱敏的截图。
+        如果提交结果不明，请保留本机记录。不要为了复现而再次提交、执行 `--apply` 或启动 `localai play`。
+
+  - type: input
+    id: build
+    attributes:
+      label: CLI 来源或版本
+      description: 填写版本、构建时的提交号或获取方式。无法确认时填“未知”。
+      placeholder: 从源码构建，提交号未知
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: 系统与使用方式
+      placeholder: Windows 11 x64、PowerShell 7，通过 Codex 的 Botzone Skill 调用
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 发生问题时做了什么
+      description: 写下最短操作步骤或当时的请求。请用 BOT_ID、ACCOUNT_ID 和示例路径替换真实值。
+      placeholder: 运行 botzone matches list game Amazons 5
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 简述差异。如有退出码、error_code、phase 或 status，请只摘录相关字段。
+    validations:
+      required: true

@@ -1,0 +1,30 @@
+name: 功能建议
+description: 提出使用场景、命令改进或 Skill 需求
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请用虚构的账号、Bot 和路径举例。不要上传凭据、私有源码或操作记录。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想完成什么任务
+      description: 描述当前的操作步骤和遇到的限制。
+      placeholder: 我想核对某个 Bot 两个版本的最近对局，目前需要分别查询再手动匹配。
+    validations:
+      required: true
+
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 什么结果能解决问题
+      description: 可以用一个命令、Skill 请求或期望的返回字段举例。
+    validations:
+      required: true
+
+  - type: textarea
+    id: impact
+    attributes:
+      label: 兼容性与操作影响
+      description: 如果会影响已有脚本、账号数据、源码可见性或天梯积分，请说明需要保留的行为。
