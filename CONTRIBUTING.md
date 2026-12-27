@@ -1,0 +1,66 @@
+# 参与开发
+
+## 从源码构建
+
+构建需要 Git 和 [Go 1.25+](https://go.dev/dl/)。当前迁移分支是 `feat/skill-migration`。在终端中执行以下命令。
+
+```sh
+git clone --branch feat/skill-migration https://github.com/StarRainer/botzone-cli.git
+cd botzone-cli
+go build ./cmd/botzone
+```
+
+当前目录会生成 `botzone.exe`（Windows）或 `botzone`（Linux、macOS）。运行 `.\botzone.exe --help` 或 `./botzone --help` 验证，再按[快速开始](README.md#快速开始)查询公开对局。复制可执行文件到同系统、同架构的机器上运行时无需 Go。
+
+若希望在任何目录运行 `botzone`，可以在仓库根目录用 `go install ./cmd/botzone` 安装。把 `go env GOBIN` 的结果加入 `PATH`。如果该结果为空，使用 `go env GOPATH` 下的 `bin` 目录。重新打开终端后运行 `botzone --help`。
+
+## 跟一条命令读代码
+
+以 `botzone matches list game Amazons 5` 为例。
+
+1. [程序入口](cmd/botzone/main.go) 交给 [cli.Run](internal/cli/cli.go) 处理命令树、标准输出、诊断与退出码。
+2. [cli/matches.go](internal/cli/matches.go) 注册参数和帮助，校验数量、游标、版本号。命令行参数写错时应在发出请求前返回。
+3. [matches.List](internal/matches/matchlist.go) 解析游戏或 Bot 范围，`Recent` 负责翻页、筛选与去重。公开查询按需调用 [game](internal/game) 或 [bot/query](internal/bot/query)。
+4. [replay.go](internal/matches/replay.go) 读取回放，[download.go](internal/matches/download.go) 核对已有文件并保存新下载的 JSON。对照 [testsite/pages.go](internal/testsite/pages.go) 的合成页面和 [matches 测试](internal/matches/matches_test.go) 看失败路径。
+
+## 各包的职责
+
+| `internal/` 下的包 | 修改场景 |
+| --- | --- |
+| [cli](internal/cli) | Cobra 命令注册、参数、帮助、退出码和输出流 |
+| [auth](internal/auth)、[profile](internal/profile) | 登录、账号身份和资料变更 |
+| [game](internal/game)、[matches](internal/matches) | 游戏目录、规则、对局列表和回放 |
+| [bot/query](internal/bot/query)、[bot](internal/bot) | 查询版本与源码、提交程序、修改设置与恢复 |
+| [ladder](internal/ladder)、[storage](internal/storage) | 排名与计分对局、账号文件操作 |
+| [localai](internal/localai)、[engine](internal/engine) | 对战转发、本机进程和通信协议 |
+| [botzone](internal/botzone) | HTTP、会话凭据、页面解析与通用数据格式 |
+| [fileio](internal/fileio)、[state](internal/state)、[operations](internal/operations) | 本机文件、预览与锁、Bot 和天梯共享的待核实记录与冲突检查 |
+| [testsite](internal/testsite) | 测试专用的合成页面与模拟站点 |
+
+依赖关系按读写职责划分。天梯、回放和本机对战通过 `bot/query` 查询 Bot。Bot 和天梯都依赖 `operations` 做冲突检查，两个业务包无需互相导入。
+
+## 修改命令时
+
+命令帮助、错误提示、代码注释和提交信息使用英文，保留平台与用户原文。
+
+- 同时更新可复制的帮助示例、[命令速查](docs/commands.md)和离线测试。沿用 [CrystaSkills d0c8c48](https://github.com/StarRainer/crysta-skills/tree/d0c8c48592c679e7c5e2b1c23646d1dbc1853900/skills/botzone) 的命令行为。面向助手的指南保留在原仓库。
+- 命名要能区分账号、Bot、版本和对局。让长请求与 JSON 字段逐行可读。在注释中解释校验依据、平台的特殊行为和失败后可以安全执行的步骤。
+- 写操作应覆盖预览、账号不符、提交中断和核实。保留原有记录目录、格式、预览绑定和跨进程互斥。结果未知时不得自动重发。
+- 测试只用合成响应、临时目录和本地子进程。不要访问真实 Botzone，禁止把真实 Cookie、密钥、私有源码、下载数据或操作记录放进测试。
+
+## 本地检查
+
+```sh
+go mod download
+go mod verify
+go mod tidy -diff
+gofmt -l cmd internal
+go vet ./...
+go test -count=1 -shuffle=on ./...
+```
+
+`gofmt -l` 和 `go mod tidy -diff` 应无输出。在支持竞态检测且有 C 编译器的环境中，再运行 `go test -race -count=1 ./...`。
+
+[离线检查工作流](.github/workflows/test.yml) 在 Windows、Linux 和 macOS 上安装并启动 CLI，核对帮助、退出码与输出流，然后运行离线测试。Linux 另做模块、格式、静态检查和[跨包覆盖率汇总](.github/scripts/coverage.sh)，并用稳定版 Go 运行竞态检测。
+
+[原指南的 90 个示例](internal/cli/testdata/commands.jsonl) 用于检查 45 条命令的路由和参数。[写操作测试](internal/cli/write_test.go) 会执行真实处理函数，使用本机模拟站点验证预览、提交中断和核实命令。

@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1120" height="244" viewBox="0 0 1120 244" role="img" aria-labelledby="title desc">
+  <title id="title">Botzone CLI</title>
+  <desc id="desc">The command botzone bot list, alongside a board with blue and orange pieces.</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2=".4">
+      <stop stop-color="#edf6ff"/>
+      <stop offset=".53" stop-color="#e3f4ff"/>
+      <stop offset="1" stop-color="#bdfff1"/>
+    </linearGradient>
+    <linearGradient id="surface" x2="1" y2=".4">
+      <stop stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e0f8ff"/>
+    </linearGradient>
+    <pattern id="checks" width="80" height="80" patternUnits="userSpaceOnUse">
+      <path fill="#92c4ff" d="M0 0h40v40H0zM40 40h40v40H40z"/>
+      <path stroke="#659ff0" opacity=".45" fill="none" d="M0 0H80V80H0ZM40 0V80M0 40H80"/>
+    </pattern>
+    <g id="piece">
+      <ellipse cy="5" rx="18" ry="10" fill="#0a519c" opacity=".16"/>
+      <path fill="currentColor" d="M-16 0a16 9 0 0 0 32 0v-7h-32z"/>
+      <path fill="#17225b" opacity=".3" d="M-16 0a16 9 0 0 0 32 0v-7h-32z"/>
+      <ellipse cy="-7" rx="16" ry="9" fill="currentColor"/>
+      <ellipse cy="-7" rx="12" ry="6" fill="none" stroke="#fff" opacity=".56"/>
+    </g>
+  </defs>
+
+  <rect width="1120" height="244" rx="20" fill="url(#sky)"/>
+  <text x="64" y="115" fill="#102f63" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="90" font-weight="700" letter-spacing="-3">Botzone<tspan fill="#1461ed"> CLI</tspan></text>
+  <g transform="translate(69 145)">
+    <rect width="375" height="57" rx="12" fill="#fff" fill-opacity=".88"/>
+    <path d="M23 21l9 8-9 8" stroke="#1461ed" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <text x="50" y="38" font-family="Consolas, Menlo, monospace" font-size="28" fill="#163765">botzone bot list</text>
+  </g>
+
+  <g transform="translate(851 12)">
+    <path fill="#5198db" opacity=".18" d="M-193 117L0 12l193 105L0 222z"/>
+    <path fill="#438ceb" d="M-192 104l192 104 192-104v9L0 217l-192-104z"/>
+    <path fill="#2365ce" d="M0 208l192-104v9L0 217z"/>
+    <g transform="matrix(.6 .325 -.6 .325 0 0)">
+      <rect width="320" height="320" rx="6" fill="url(#surface)"/>
+      <rect width="320" height="320" rx="6" fill="url(#checks)" stroke="white" stroke-width="3"/>
+      <path fill="#44e1bf" d="M200 160h40v40h-40z"/>
+      <path d="M78 180H200" stroke="#1260dc" stroke-width="4" stroke-dasharray="8 7"/>
+      <circle cx="60" cy="180" r="13" stroke="#1260dc" stroke-width="3" fill="none"/>
+    </g>
+    <g color="#ff893d">
+      <use xlink:href="#piece" x="48" y="39"/>
+      <use xlink:href="#piece" x="96" y="91"/>
+      <use xlink:href="#piece" x="0" y="91"/>
+      <use xlink:href="#piece" x="-120" y="104"/>
+    </g>
+    <g color="#246dff">
+      <use xlink:href="#piece" x="-24" y="52"/>
+      <use xlink:href="#piece" x="24" y="130"/>
+      <use xlink:href="#piece" x="-72" y="143"/>
+      <use xlink:href="#piece" x="24" y="182"/>
+    </g>
+  </g>
+</svg>
