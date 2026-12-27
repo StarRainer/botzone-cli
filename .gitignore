@@ -1,0 +1,13 @@
+/bin/
+/dist/
+/botzone
+/botzone.exe
+*.test
+*.test.exe
+*.out
+.env
+*.dpapi
+*.session
+*.key
+*.pv
+.DS_Store
