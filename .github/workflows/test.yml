@@ -14,22 +14,29 @@ concurrency:
 env:
   GOTOOLCHAIN: local
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   quality:
     name: Formatting, modules and vet
     runs-on: ubuntu-latest
     timeout-minutes: 10
+
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+
       - name: Lint GitHub Actions workflows
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
-      - name: Check tracked Go files
-        shell: bash
+
+      - name: Check formatting of tracked Go files
         run: |
           set -euo pipefail
           git ls-files -z -- '*.go' | xargs -0 gofmt -l > "$RUNNER_TEMP/unformatted"
@@ -38,16 +45,18 @@ jobs:
             cat "$RUNNER_TEMP/unformatted"
             exit 1
           fi
-      - name: Check module files
+
+      - name: Verify module checksums and tidy state
         run: |
           go mod download
           go mod verify
           go mod tidy -diff
           git diff --exit-code -- go.mod go.sum
+
       - name: Run go vet
         run: go vet ./...
-      - name: Keep test dependencies out of the executable
-        shell: bash
+
+      - name: Check that the CLI excludes test helpers
         run: |
           go list -deps ./cmd/botzone > "$RUNNER_TEMP/deps"
           if grep -E '^(testing|.*/internal/testsite)$' "$RUNNER_TEMP/deps"; then
@@ -58,33 +67,39 @@ jobs:
   test:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go mod download
+
+      - name: Download Go modules
+        run: go mod download
+
       - name: Install the CLI from source
-        shell: bash
         run: |
           export GOBIN="$RUNNER_TEMP/botzone-bin"
           go install ./cmd/botzone
           binary="$GOBIN/botzone$(go env GOEXE)"
           echo "BOTZONE_TEST_BINARY=$binary" >> "$GITHUB_ENV"
-      - name: Check the installed executable
+
+      - name: Test the installed CLI
         env:
           GOPROXY: 'off'
         run: go test -count=1 -timeout=2m ./cmd/botzone
+
       - name: Run offline unit and integration tests
         env:
           GOPROXY: 'off'
-        shell: bash
         run: |
           flags=()
           if [[ "$RUNNER_OS" == "Linux" ]]; then
@@ -92,48 +107,29 @@ jobs:
             flags+=("-coverpkg=$packages" "-coverprofile=$RUNNER_TEMP/coverage.out")
           fi
           go test -count=1 -shuffle=on -timeout=5m "${flags[@]}" ./internal/...
+
       - name: Summarize statement coverage
         if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          go tool cover -func "$RUNNER_TEMP/coverage.out" > "$RUNNER_TEMP/coverage.txt"
-          cat "$RUNNER_TEMP/coverage.txt"
-          {
-            echo '### Internal package coverage'
-            echo '| Package | Statements covered |'
-            echo '| --- | ---: |'
-            awk '
-              NR == 1 { next }
-              !($1 in weight) {
-                pkg = $1
-                sub(/^.*\/internal\//, "", pkg)
-                sub(/\/[^/]+$/, "", pkg)
-                names[$1] = pkg
-                weight[$1] = $2
-                total[pkg] += $2
-              }
-              $3 > 0 && !($1 in hit) { hit[$1] = 1; covered[names[$1]] += weight[$1] }
-              END {
-                for (pkg in total)
-                  if (total[pkg]) printf "| %s | %.1f%% |\n", pkg, 100 * covered[pkg] / total[pkg]
-              }
-            ' "$RUNNER_TEMP/coverage.out" | sort
-            tail -n 1 "$RUNNER_TEMP/coverage.txt" | awk '{ print "| **Total** | **" $NF "** |" }'
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: bash .github/scripts/coverage.sh "$RUNNER_TEMP/coverage.out" "$GITHUB_STEP_SUMMARY"
 
   race:
     name: Race detector (stable Go)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
       - uses: actions/setup-go@v5
         with:
           go-version: stable
-      - run: go mod download
-      - name: Run concurrent and process tests under the race detector
+
+      - name: Download Go modules
+        run: go mod download
+
+      - name: Run all tests with the race detector
         env:
           GOPROXY: 'off'
           GORACE: atexit_sleep_ms=0
