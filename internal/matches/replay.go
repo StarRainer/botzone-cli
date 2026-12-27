@@ -1,19 +1,14 @@
 package matches
 
 import (
-	"bytes"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"os"
-	"path/filepath"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	bz "github.com/StarRainer/botzone-cli/internal/botzone"
-	"github.com/StarRainer/botzone-cli/internal/fileio"
 )
 
 var matchIdentity = regexp.MustCompile(`(?m)^[ \t]*(?:(?:var|let|const)\s+)?matchID\s*=\s*['"]([^'"]*)['"]`)
@@ -59,8 +54,8 @@ func validateLog(log, people []any) (bz.Object, error) {
 		}
 		for k, v := range m {
 			if DecimalRE.MatchString(k) {
-				n, e := strconv.Atoi(k)
-				if e != nil || n >= len(people) || bz.AsObject(v) == nil {
+				n, err := strconv.Atoi(k)
+				if err != nil || n >= len(people) || bz.AsObject(v) == nil {
 					return nil, bz.Invalid("Invalid action or player index in the replay.")
 				}
 				actions = true
@@ -73,17 +68,17 @@ func validateLog(log, people []any) (bz.Object, error) {
 	return last, nil
 }
 
-func parseReplay(html, mid string) (bz.Object, error) {
-	if ids := matchIdentity.FindStringSubmatch(html); len(ids) > 0 && ids[1] != mid {
+func parseReplay(html, matchID string) (bz.Object, error) {
+	if ids := matchIdentity.FindStringSubmatch(html); len(ids) > 0 && ids[1] != matchID {
 		return nil, bz.Invalid("The replay does not match the requested match ID.")
 	}
-	p, e := replayField(html, "playerNames", false)
-	if e != nil {
-		return nil, e
+	rawPlayers, err := replayField(html, "playerNames", false)
+	if err != nil {
+		return nil, err
 	}
-	raw, e := replayField(html, "_rawLogJSON", false)
-	if e != nil {
-		return nil, e
+	raw, err := replayField(html, "_rawLogJSON", false)
+	if err != nil {
+		return nil, err
 	}
 	if s, ok := raw.(string); ok {
 		if !bz.DecodeGameJSON(s, &raw) {
@@ -91,87 +86,107 @@ func parseReplay(html, mid string) (bz.Object, error) {
 		}
 	}
 	log, _ := raw.([]any)
-	people, _ := p.([]any)
-	last, e := validateLog(log, people)
-	if e != nil {
-		return nil, e
+	people, _ := rawPlayers.([]any)
+	last, err := validateLog(log, people)
+	if err != nil {
+		return nil, err
 	}
-	init, e := replayField(html, "initdata", true)
-	if e != nil {
-		return nil, e
+	initialData, err := replayField(html, "initdata", true)
+	if err != nil {
+		return nil, err
 	}
 	seats := []bz.Object{}
-	bad := false
+	malformedIdentity := false
 	for i, person := range people {
-		v := bz.AsObject(person)
-		name := v.String("name")
+		player := bz.AsObject(person)
+		name := player.String("name")
 		if strings.TrimSpace(name) == "" {
 			return nil, bz.Invalid("Missing player name in the replay.")
 		}
-		pid := v.String("id")
-		if !bz.ValidID(pid) {
-			pid = ""
-			if v["id"] != nil && v["id"] != "" {
-				bad = true
+		playerID := player.String("id")
+		if !bz.ValidID(playerID) {
+			playerID = ""
+			if player["id"] != nil && player["id"] != "" {
+				malformedIdentity = true
 			}
 		}
-		seats = append(seats, bz.Object{"seat": i, "name": name, "account_id": bz.OrNull(bz.Capture(avatar, v.String("imgid"))), "player_id": bz.OrNull(pid), "score": last.Map("content")[strconv.Itoa(i)], "bot_id": nil, "author": nil, "version": nil})
+		seats = append(seats, bz.Object{
+			"seat":       i,
+			"name":       name,
+			"account_id": bz.OrNull(bz.Capture(avatar, player.String("imgid"))),
+			"player_id":  bz.OrNull(playerID),
+			"score":      last.Map("content")[strconv.Itoa(i)],
+			"bot_id":     nil,
+			"author":     nil,
+			"version":    nil,
+		})
 	}
-	return bz.Object{"source": bz.Site + "/match/" + mid, "match_id": mid, "status": "finished", "judge_error": bz.Truth(last["error"]) || bz.Truth(last.Map("display")["error"]), "malformed_identity": bad, "players": seats, "initdata": init, "log": log}, nil
+	return bz.Object{
+		"source":             bz.Site + "/match/" + matchID,
+		"match_id":           matchID,
+		"status":             "finished",
+		"judge_error":        bz.Truth(last["error"]) || bz.Truth(last.Map("display")["error"]),
+		"malformed_identity": malformedIdentity,
+		"players":            seats,
+		"initdata":           initialData,
+		"log":                log,
+	}, nil
 }
 
-func lookupMatch(c *bz.Client, mid string, cache map[string]bz.Object) (bz.Object, error) {
-	if cache[mid] != nil {
-		return cache[mid], nil
+func lookupMatch(client *bz.Client, matchID string, cache map[string]bz.Object) (bz.Object, error) {
+	if cache[matchID] != nil {
+		return cache[matchID], nil
 	}
-	b, e := hex.DecodeString(mid)
-	if e != nil || len(b) != 12 {
+	idBytes, err := hex.DecodeString(matchID)
+	if err != nil || len(idBytes) != 12 {
 		return nil, bz.Invalid("Invalid match ID.")
 	}
+	// The cursor is exclusive. Its successor includes this match in the page.
 	before := ""
-	for i := len(b) - 1; i >= 0; i-- {
-		b[i]++
-		if b[i] != 0 {
-			before = hex.EncodeToString(b)
+	for i := len(idBytes) - 1; i >= 0; i-- {
+		idBytes[i]++
+		if idBytes[i] != 0 {
+			before = hex.EncodeToString(idBytes)
 			break
 		}
 	}
-	rows, _, _, e := publicTable(c, before, nil)
-	if e != nil {
-		return nil, e
+	rows, _, _, err := publicTable(client, before, nil)
+	if err != nil {
+		return nil, err
 	}
 	clear(cache)
-	for _, r := range rows {
-		id := r.String("match_id")
-		if prior := cache[id]; prior != nil && !prior.Equal(r) {
+	for _, row := range rows {
+		id := row.String("match_id")
+		if prior := cache[id]; prior != nil && !prior.Equal(row) {
 			clear(cache)
 			return nil, bz.Invalid("Conflicting public records for the same match.")
 		}
-		cache[id] = r
+		cache[id] = row
 	}
-	return cache[mid], nil
+	return cache[matchID], nil
 }
 
-func Detail(c *bz.Client, mid string, cache map[string]bz.Object) (bz.Object, error) {
+// Detail reads a finished replay and supplements it with public match metadata.
+func Detail(client *bz.Client, matchID string, cache map[string]bz.Object) (bz.Object, error) {
 	if cache == nil {
 		cache = map[string]bz.Object{}
 	}
-	html, e := c.Public("/match/" + mid)
-	if e != nil {
-		return nil, e
+	html, err := client.Public("/match/" + matchID)
+	if err != nil {
+		return nil, err
 	}
-	result, e := parseReplay(html, mid)
-	if e != nil {
-		return nil, e
+	result, err := parseReplay(html, matchID)
+	if err != nil {
+		return nil, err
 	}
 	result.With(bz.Object{"game": nil, "date": nil, "raw_status": nil})
 	seats := Players(result)
-	for _, p := range seats {
-		p["display_name"] = p["name"]
+	for _, player := range seats {
+		player["display_name"] = player["name"]
 	}
-	row, e := lookupMatch(c, mid, cache)
-	if bz.ErrorCode(e) == "RATE_LIMITED" {
-		return nil, e
+	row, err := lookupMatch(client, matchID, cache)
+	if bz.ErrorCode(err) == "RATE_LIMITED" {
+		return nil, err
 	}
 	if row == nil {
 		result["warning"] = "Could not verify match metadata against the public list. Returning only the public replay."
@@ -184,164 +199,78 @@ func Detail(c *bz.Client, mid string, cache map[string]bz.Object) (bz.Object, er
 		result["warning"] = "Player counts differ between the public list and replay. No player details were added."
 		return result, nil
 	}
-	for i, p := range Players(row) {
+	for i, player := range Players(row) {
 		seat := seats[i]
-		name := p.String("name")
-		if author := p.String("author"); author != "" {
+		name := player.String("name")
+		if author := player.String("author"); author != "" {
 			name = "[" + author + "]" + name
 		}
-		if name != seat["name"] || p["score"] != nil && seat["score"] != nil && !bz.EqualGameJSON(p["score"], seat["score"]) {
+		if name != seat["name"] ||
+			player["score"] != nil && seat["score"] != nil && !bz.EqualGameJSON(player["score"], seat["score"]) {
 			result["warning"] = "Some names or scores differ. No details were added for those seats."
 			continue
 		}
-		seat.With(bz.Object{"name": p["name"], "bot_id": p["bot_id"], "author": bz.OrNull(p.String("author")), "version": p["version"]})
+		seat.With(bz.Object{
+			"name":    player["name"],
+			"bot_id":  player["bot_id"],
+			"author":  bz.OrNull(player.String("author")),
+			"version": player["version"],
+		})
 	}
 	return result, nil
 }
 
-func existingMatch(path, mid string) (bz.Object, error) {
-	stat, e := os.Lstat(path)
-	if e != nil || !stat.Mode().IsRegular() {
-		return nil, bz.Invalid("The existing path is not a regular file.")
+// VerifyReplay matches the listed seats and scores to the replay. A replay's
+// player_id may identify a specific version, while a listing uses a Bot ID.
+func VerifyReplay(client *bz.Client, row, bot bz.Object) (bz.Object, error) {
+	matchID := row.String("match_id")
+	if !bz.ValidID(matchID) || row["game"] != bot["game"] {
+		return nil, bz.Invalid("The match source or game does not match.")
 	}
-	b, e := os.ReadFile(path)
-	if e != nil {
-		return nil, e
+	html, err := client.Public("/match/" + matchID)
+	if err != nil {
+		return nil, err
 	}
-	var obj bz.Object
-	if !utf8.Valid(b) || invalidSurrogates(b) || !bz.DecodeGameJSON(strings.TrimPrefix(string(b), "\ufeff"), &obj) || obj == nil {
-		return nil, bz.Invalid("The existing file is not valid UTF-8 JSON.")
+	result, err := parseReplay(html, matchID)
+	if err != nil {
+		return nil, err
 	}
-	if obj["match_id"] != mid || obj["source"] != bz.Site+"/match/"+mid {
-		return nil, bz.Invalid("The existing file has a different match ID or replay URL.")
+	if result["malformed_identity"] == true {
+		return nil, bz.Invalid("The replay contains an invalid player ID.")
 	}
-	if w, ok := obj["warning"]; ok {
-		if _, ok = w.(string); !ok {
-			return nil, bz.Invalid("Invalid warning field in the existing file.")
+	expected, actual := Players(row), Players(result)
+	if len(expected) != 2 || len(actual) != 2 || MatchStatus(row.String("status")) != "finished" {
+		return nil, bz.Invalid("Could not verify that the two-player match finished normally.")
+	}
+	seats := []int{}
+	for i, listed := range expected {
+		replayed := actual[i]
+		if listed["seat"] != i ||
+			replayed["seat"] != i ||
+			listed["score"] == nil ||
+			!bz.EqualGameJSON(listed["score"], replayed["score"]) ||
+			listed["version"] == nil ||
+			listed.String("bot_id") == "" ||
+			replayed["name"] != fmt.Sprintf("[%s]%s", listed.String("author"), listed.String("name")) {
+			return nil, bz.Invalid("The replay and match list disagree on identity, seats or scores.")
 		}
-	}
-	if obj["status"] != "finished" {
-		return nil, bz.Invalid("The existing file does not show a finished match.")
-	}
-	people := obj.List("players")
-	last, e := validateLog(obj.List("log"), people)
-	if e != nil {
-		return nil, e
-	}
-	for i, v := range people {
-		p := bz.AsObject(v)
-		if !bz.EqualGameJSON(p["seat"], i) || strings.TrimSpace(p.String("name")) == "" {
-			return nil, bz.Invalid("Invalid seat or player name in the existing file.")
+		if listed["bot_id"] != bot["bot_id"] && replayed["player_id"] == bot["version_id"] {
+			return nil, bz.Invalid("Conflicting opponent version ID.")
 		}
-		if scores := last.Map("content"); scores != nil && !bz.EqualGameJSON(p["score"], scores[strconv.Itoa(i)]) {
-			return nil, bz.Invalid("The existing scores do not match the final result.")
-		}
-	}
-	return obj, nil
-}
-
-// encoding/json silently substitutes unpaired UTF-16 escapes. Reject damaged
-// backups instead of reporting them as verified downloads.
-func invalidSurrogates(raw []byte) bool {
-	for i := 0; i+5 < len(raw); i++ {
-		if raw[i] != '\\' {
-			continue
-		}
-		if raw[i+1] != 'u' {
-			i++
-			continue
-		}
-		v, _ := strconv.ParseUint(string(raw[i+2:i+6]), 16, 16)
-		i += 5
-		if v < 0xd800 || v > 0xdfff {
-			continue
-		}
-		if v >= 0xdc00 || i+6 >= len(raw) || string(raw[i+1:i+3]) != "\\u" {
-			return true
-		}
-		w, _ := strconv.ParseUint(string(raw[i+3:i+7]), 16, 16)
-		if w < 0xdc00 || w > 0xdfff {
-			return true
-		}
-		i += 6
-	}
-	return false
-}
-
-func saveMatch(c *bz.Client, path, mid string, cache map[string]bz.Object) (bz.Object, string, error) {
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-		obj, e := Detail(c, mid, cache)
-		if e != nil {
-			return nil, "download", e
-		}
-		var buf bytes.Buffer
-		enc := json.NewEncoder(&buf)
-		enc.SetEscapeHTML(false)
-		if e = enc.Encode(obj); e != nil {
-			return nil, "save", e
-		}
-		_, e = fileio.SaveNew(path, buf.Bytes())
-		if !errors.Is(e, os.ErrExist) {
-			return obj, "save", e
-		}
-	}
-	v, e := existingMatch(path, mid)
-	return v, "existing", e
-}
-
-func Download(c *bz.Client, dir string, ids []string) bz.Object {
-	items := []string{}
-	seen := map[string]bool{}
-	for _, id := range ids {
-		if !seen[id] {
-			items = append(items, id)
-			seen[id] = true
-		}
-	}
-	saved, skipped, remaining := []string{}, []string{}, []string{}
-	failures, warnings := []bz.Object{}, []bz.Object{}
-	cache := map[string]bz.Object{}
-	abs, e := filepath.Abs(dir)
-	if e == nil {
-		e = os.MkdirAll(abs, 0700)
-	}
-	if e == nil {
-		abs, e = filepath.EvalSymlinks(abs)
-	}
-	if e == nil {
-		dir = abs
-	}
-	for i, mid := range items {
-		if e != nil {
-			failures = append(failures, bz.Object{"match_id": mid, "stage": "directory", "reason": "Could not open or create the download directory."})
-			continue
-		}
-		data, stage, err := saveMatch(c, filepath.Join(dir, mid+".json"), mid, cache)
-		if err != nil {
-			reason := bz.Report(err)["message"]
-			if bz.ErrorCode(err) == "" {
-				reason = "Could not read or save the replay."
+		if listed["bot_id"] == bot["bot_id"] {
+			if !bz.Same(listed["version"], bot["version"]) ||
+				listed["name"] != bot["name"] ||
+				listed["author"] != bot["author"] ||
+				replayed["player_id"] != nil && replayed["player_id"] != bot["version_id"] ||
+				replayed["account_id"] != nil && replayed["account_id"] != bot["author_id"] {
+				return nil, bz.Invalid("The replay does not match the specified Bot or version.")
 			}
-			failure := bz.Object{"match_id": mid, "stage": stage, "reason": reason}
-			failures = append(failures, failure)
-			if bz.ErrorCode(err) == "RATE_LIMITED" {
-				failure.With(bz.ErrorInfo(err))
-				remaining = items[i+1:]
-				break
-			}
-			continue
-		}
-		if stage == "existing" {
-			skipped = append(skipped, mid)
-		} else {
-			saved = append(saved, mid)
-		}
-		if w, ok := data["warning"]; ok {
-			if stage == "existing" {
-				w = "The existing replay contains a warning. Check its warning field for details."
-			}
-			warnings = append(warnings, bz.Object{"match_id": mid, "reason": w})
+			seats = append(seats, i)
 		}
 	}
-	return bz.Object{"directory": dir, "requested": len(items), "duplicates": len(ids) - len(items), "downloaded": len(saved), "skipped": len(skipped), "failed": len(failures), "existing_check": "local_structure", "downloaded_ids": saved, "skipped_ids": skipped, "failures": failures, "pending_ids": remaining, "warnings": warnings}
+	if len(seats) == 0 {
+		return nil, bz.Invalid("Missing target Bot.")
+	}
+	result["seats"] = seats
+	return result, nil
 }

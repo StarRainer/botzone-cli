@@ -13,8 +13,7 @@ import (
 
 func TestRecentMatches(t *testing.T) {
 	page := testsite.MatchHTML(testsite.Match) + testsite.MatchHTML(testsite.Other)
-	calls := 0
-	c := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
+	client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
 		if r.Header.Get("Cookie") != "" {
 			t.Fatal("public page received a session")
 		}
@@ -26,52 +25,70 @@ func TestRecentMatches(t *testing.T) {
 			resp.Header.Set("Retry-After", "73")
 			return resp, nil
 		}
-		calls++
 		return testsite.Response(200, page), nil
 	})
-	result, e := List(c, "", "", 1, -1, "")
-	if e != nil || result["next_before"] != testsite.Match || result["returned"] != 1 {
-		t.Fatal(result, e)
+	result, err := List(client, "", "", 1, -1, "")
+	if err != nil || result["next_before"] != testsite.Match || result["returned"] != 1 {
+		t.Fatal(result, err)
 	}
-	result, e = List(c, "bot", testsite.Bot, 10, 1, testsite.Match)
-	if e != nil || result["returned"] != 1 || result["next_before"] != nil {
-		t.Fatal(result, e)
+	result, err = List(client, "bot", testsite.Bot, 10, 1, testsite.Match)
+	if err != nil || result["returned"] != 1 || result["next_before"] != nil {
+		t.Fatal(result, err)
 	}
 	first := result["matches"].([]bz.Object)[0]
-	if first["raw_status"] != "已完成" || first["status"] != "finished" || Players(first)[0]["name"] != "Demo" || first["selfplay"] != false {
+	if first["raw_status"] != "已完成" ||
+		first["status"] != "finished" ||
+		Players(first)[0]["name"] != "Demo" ||
+		first["selfplay"] != false {
 		t.Fatal(first)
 	}
 	page += `<a href="/globalmatchlist?game=Amazons&amp;startid=` + testsite.Version + `">more</a>`
-	result, e = List(c, "bot", testsite.Bot, 10, 0, "")
-	if e != nil || result["returned"] != 0 || result["stop_reason"] != "rate_limited" || result["next_before"] != testsite.Version || result["retry_after"] != 73 || result["error_code"] != "RATE_LIMITED" {
-		t.Fatal(result, e)
+	result, err = List(client, "bot", testsite.Bot, 10, 0, "")
+	if err != nil ||
+		result["returned"] != 0 ||
+		result["stop_reason"] != "rate_limited" ||
+		result["next_before"] != testsite.Version ||
+		result["retry_after"] != 73 ||
+		result["error_code"] != "RATE_LIMITED" {
+		t.Fatal(result, err)
 	}
 	page = strings.ReplaceAll(page, testsite.Version, testsite.Other)
-	result, e = List(c, "", "", 10, -1, "")
-	if e != nil || result["stop_reason"] != "repeated_cursor" || result["returned"] != 2 {
-		t.Fatal(result, e)
+	result, err = List(client, "", "", 10, -1, "")
+	if err != nil || result["stop_reason"] != "repeated_cursor" || result["returned"] != 2 {
+		t.Fatal(result, err)
 	}
 }
 
 func TestReplayDetails(t *testing.T) {
 	page := testsite.MatchHTML(testsite.Match)
-	c := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
+	client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
 		if strings.HasPrefix(r.URL.Path, "/match/") {
 			return testsite.Response(200, testsite.ReplayHTML(testsite.Match)), nil
 		}
 		return testsite.Response(200, page), nil
 	})
-	v, e := Detail(c, testsite.Match, nil)
-	if e != nil || v["game"] != "Amazons" || Players(v)[0]["version"] != 1 || Players(v)[0]["account_id"] != testsite.Account || strings.Contains(testsite.Encode(v), "private") || !strings.Contains(testsite.Encode(v), "TLE") {
-		t.Fatal(v, e)
+	result, err := Detail(client, testsite.Match, nil)
+	if err != nil ||
+		result["game"] != "Amazons" ||
+		Players(result)[0]["version"] != 1 ||
+		Players(result)[0]["account_id"] != testsite.Account ||
+		strings.Contains(testsite.Encode(result), "private") ||
+		!strings.Contains(testsite.Encode(result), "TLE") {
+		t.Fatal(result, err)
 	}
 	page += strings.Replace(testsite.MatchHTML(testsite.Match), "Demo", "Other", 1)
-	v, e = Detail(c, testsite.Match, nil)
-	if e != nil || v["warning"] == nil || Players(v)[0]["version"] != nil {
-		t.Fatal(v, e)
+	result, err = Detail(client, testsite.Match, nil)
+	if err != nil || result["warning"] == nil || Players(result)[0]["version"] != nil {
+		t.Fatal(result, err)
 	}
-	for _, s := range []string{"", testsite.ReplayHTML(testsite.Other), strings.Replace(testsite.ReplayHTML(testsite.Match), "finish", "request", 1), strings.Replace(testsite.ReplayHTML(testsite.Match), `"1":{"verdict"`, `"3":{"verdict"`, 1)} {
-		if _, e := parseReplay(s, testsite.Match); e == nil {
+	replay := testsite.ReplayHTML(testsite.Match)
+	for _, invalid := range []string{
+		"",
+		testsite.ReplayHTML(testsite.Other),
+		strings.Replace(replay, "finish", "request", 1),
+		strings.Replace(replay, `"1":{"verdict"`, `"3":{"verdict"`, 1),
+	} {
+		if _, err := parseReplay(invalid, testsite.Match); err == nil {
 			t.Fatal("accepted malformed replay")
 		}
 	}
@@ -86,18 +103,21 @@ func TestReplayNumbers(t *testing.T) {
 	prefix = strings.Replace(prefix, `"seed":1`, seed, 1) + "_rawLogJSON="
 	for _, raw := range []string{log, testsite.Encode(log)} {
 		page := strings.Replace(testsite.MatchHTML(testsite.Match), `class="score">2`, `class="score">9007199254740993`, 1)
-		c := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
+		client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
 			if r.URL.Path == "/match/"+testsite.Match {
 				return testsite.Response(200, prefix+raw+";"), nil
 			}
 			return testsite.Response(200, page), nil
 		})
-		detail, err := Detail(c, testsite.Match, nil)
-		if err != nil || detail["judge_error"] != false || detail["warning"] != nil || Players(detail)[0]["bot_id"] != testsite.Bot {
+		detail, err := Detail(client, testsite.Match, nil)
+		if err != nil ||
+			detail["judge_error"] != false ||
+			detail["warning"] != nil ||
+			Players(detail)[0]["bot_id"] != testsite.Bot {
 			t.Fatal(detail, err)
 		}
 		dir := t.TempDir()
-		if result := Download(c, dir, []string{testsite.Match}); result["downloaded"] != 1 {
+		if result := Download(client, dir, []string{testsite.Match}); result["downloaded"] != 1 {
 			t.Fatal(result)
 		}
 		path := filepath.Join(dir, testsite.Match+".json")
@@ -124,7 +144,7 @@ func TestReplayNumbers(t *testing.T) {
 			t.Fatal("accepted adjacent but different scores")
 		}
 		page = strings.Replace(page, "9007199254740993", "9007199254740992", 1)
-		detail, err = Detail(c, testsite.Match, nil)
+		detail, err = Detail(client, testsite.Match, nil)
 		if err != nil || detail["warning"] == nil || Players(detail)[0]["bot_id"] != nil {
 			t.Fatal(detail, err)
 		}
@@ -136,7 +156,7 @@ func TestReplayNumbers(t *testing.T) {
 
 func TestMatchFiles(t *testing.T) {
 	calls := 0
-	c := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
+	client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
 		calls++
 		switch r.URL.Path {
 		case "/match/" + testsite.Match:
@@ -153,27 +173,39 @@ func TestMatchFiles(t *testing.T) {
 		}
 	})
 	dir := t.TempDir()
-	v := Download(c, dir, []string{testsite.Match, testsite.Match, testsite.Other, testsite.Bot})
-	if v["requested"] != 3 || v["failed"] != 1 || v["downloaded"] != 1 || v["duplicates"] != 1 || len(v["pending_ids"].([]string)) != 1 {
-		t.Fatal(v)
+	result := Download(client, dir, []string{testsite.Match, testsite.Match, testsite.Other, testsite.Bot})
+	if result["requested"] != 3 ||
+		result["failed"] != 1 ||
+		result["downloaded"] != 1 ||
+		result["duplicates"] != 1 ||
+		len(result["pending_ids"].([]string)) != 1 {
+		t.Fatal(result)
 	}
-	failure := v["failures"].([]bz.Object)[0]
+	failure := result["failures"].([]bz.Object)[0]
 	if failure["error_code"] != "RATE_LIMITED" || failure["http_status"] != 429 || failure["retry_after"] != 73 {
 		t.Fatal(failure)
 	}
-	v = Download(c, dir, []string{testsite.Match})
-	if v["skipped"] != 1 || calls != 3 {
-		t.Fatal(v)
+	result = Download(client, dir, []string{testsite.Match})
+	if result["skipped"] != 1 || calls != 3 {
+		t.Fatal(result)
 	}
 	path := filepath.Join(dir, testsite.Match+".json")
 	data, _ := os.ReadFile(path)
-	for _, raw := range []string{"", string(data) + " {}", strings.ReplaceAll(string(data), testsite.Match, testsite.Other), strings.Replace(string(data), `"seat":0`, `"seat":1`, 1), strings.Replace(string(data), `"score":2`, `"score":9`, 1), strings.Replace(string(data), "Demo", `\ud800`, 1)} {
-		if e := os.WriteFile(path, []byte(raw), 0600); e != nil {
-			t.Fatal(e)
+	original := string(data)
+	for _, raw := range []string{
+		"",
+		original + " {}",
+		strings.ReplaceAll(original, testsite.Match, testsite.Other),
+		strings.Replace(original, `"seat":0`, `"seat":1`, 1),
+		strings.Replace(original, `"score":2`, `"score":9`, 1),
+		strings.Replace(original, "Demo", `\ud800`, 1),
+	} {
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
 		}
-		v = Download(c, dir, []string{testsite.Match})
-		if v["failed"] != 1 || calls != 3 {
-			t.Fatal(v)
+		result = Download(client, dir, []string{testsite.Match})
+		if result["failed"] != 1 || calls != 3 {
+			t.Fatal(result)
 		}
 	}
 }

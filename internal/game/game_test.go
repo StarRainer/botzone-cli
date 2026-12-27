@@ -11,7 +11,8 @@ import (
 )
 
 func gameDetails(body string) string {
-	return `<a href="/game/ranklist/` + testsite.Game + `">board</a><div style="min-height:400px">` + body + `</div>outside`
+	return `<a href="/game/ranklist/` + testsite.Game + `">board</a>` +
+		`<div style="min-height:400px">` + body + `</div>outside`
 }
 
 func wikiTitle(s string) string {
@@ -19,33 +20,37 @@ func wikiTitle(s string) string {
 }
 
 func TestGameCatalog(t *testing.T) {
-	c := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
+	client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
 		if r.Header.Get("Cookie") != "" || r.URL.Path != "/games" {
 			t.Fatal("unexpected request")
 		}
 		return testsite.Response(200, testsite.GameTable), nil
 	})
-	rows, e := catalog(c)
-	if e != nil || len(rows) != 2 || rows[1]["max_players"] != 4 {
-		t.Fatal(rows, e)
+	rows, err := catalog(client)
+	if err != nil || len(rows) != 2 || rows[1]["max_players"] != 4 {
+		t.Fatal(rows, err)
 	}
 	for _, s := range []string{"亚马逊棋", "amAZons", "Ａma zons", testsite.Game} {
-		g, e := resolve(rows, s)
-		if e != nil || g["game_id"] != testsite.Game {
-			t.Fatal(g, e)
+		game, err := resolve(rows, s)
+		if err != nil || game["game_id"] != testsite.Game {
+			t.Fatal(game, err)
 		}
 	}
 	for _, s := range []string{"", "棋", "Amazons2", "Am"} {
-		if _, e := resolve(rows, s); e == nil {
+		if _, err := resolve(rows, s); err == nil {
 			t.Fatal(s)
 		}
 	}
 }
 
 func TestWiki(t *testing.T) {
-	final, body, status := "Amazons/zh-cn", "<script>discard</script><div id='toc'><div>skip</div></div><h2>交互<span class='mw-editsection'>edit</span></h2><pre>  x &lt; y\n\n\n<span>    next()</span>\n</pre>", 200
+	final := "Amazons/zh-cn"
+	status := http.StatusOK
+	body := "<script>discard</script><div id='toc'><div>skip</div></div>" +
+		"<h2>交互<span class='mw-editsection'>edit</span></h2>" +
+		"<pre>  x &lt; y\n\n\n<span>    next()</span>\n</pre>"
 	detail := wikiTitle("Amazons/en") + wikiTitle("Amazons") + wikiTitle("Bot")
-	c := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
+	client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
 		if r.Header.Get("Cookie") != "" {
 			t.Fatal("unexpected login")
 		}
@@ -64,47 +69,48 @@ func TestWiki(t *testing.T) {
 		t.Fatal("unexpected path")
 		return nil, nil
 	})
-	out, e := Query(c, "rules", "亚马逊棋")
-	if e != nil || out["text"] != "交互\n  x < y\n\n\n    next()\n" || !strings.Contains(out.String("source"), "%2Fzh-cn") {
-		t.Fatal(out, e)
+	out, err := Query(client, "rules", "亚马逊棋")
+	expectedText := "交互\n  x < y\n\n\n    next()\n"
+	if err != nil || out["text"] != expectedText || !strings.Contains(out.String("source"), "%2Fzh-cn") {
+		t.Fatal(out, err)
 	}
 	for _, s := range []string{"Ataxx", "Amazons2", "", "Amazons/Other"} {
 		final = s
-		if _, e := Query(c, "rules", testsite.Game); e == nil {
+		if _, err := Query(client, "rules", testsite.Game); err == nil {
 			t.Fatal(s)
 		}
-		out, e := Query(c, "info", testsite.Game)
-		if e != nil || out["warning"] == nil || out["wiki"] != nil {
-			t.Fatal(out, e)
+		out, err := Query(client, "info", testsite.Game)
+		if err != nil || out["warning"] == nil || out["wiki"] != nil {
+			t.Fatal(out, err)
 		}
 	}
 	final = "Amazons"
 	for _, s := range []string{"<pre>begin", "<div id='toc'><div>index</div>", ""} {
 		body = s
-		if _, e := Query(c, "rules", testsite.Game); e == nil {
+		if _, err := Query(client, "rules", testsite.Game); err == nil {
 			t.Fatal(s)
 		}
 	}
 	status = 429
-	if _, e := Query(c, "rules", testsite.Game); bz.ErrorCode(e) != "RATE_LIMITED" {
-		t.Fatal(e)
+	if _, err := Query(client, "rules", testsite.Game); bz.ErrorCode(err) != "RATE_LIMITED" {
+		t.Fatal(err)
 	}
 	for _, s := range []string{wikiTitle("Other"), "规则请见" + wikiTitle("Bot"), "ENOENT", "<div>truncated"} {
 		detail = s
-		if _, e := Query(c, "rules", testsite.Game); e == nil {
+		if _, err := Query(client, "rules", testsite.Game); err == nil {
 			t.Fatal(s)
 		}
 	}
 	detail = "<p>按" + wikiTitle("Bot") + "格式输入。</p><pre>" + wikiTitle("Bot") + "</pre>"
-	out, e = Query(c, "rules", testsite.Game)
-	if e != nil || out["text"] != "按Wiki格式输入。\nWiki" {
-		t.Fatal(out, e)
+	out, err = Query(client, "rules", testsite.Game)
+	if err != nil || out["text"] != "按Wiki格式输入。\nWiki" {
+		t.Fatal(out, err)
 	}
 }
 
 func TestGameJudge(t *testing.T) {
 	data := `{"success":true,"message":"code"}`
-	c := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
+	client := testsite.Offline(t, func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path == "/games" {
 			return testsite.Response(200, testsite.GameTable), nil
 		}
@@ -119,14 +125,19 @@ func TestGameJudge(t *testing.T) {
 		}
 		return testsite.Response(200, data), nil
 	})
-	out, e := Query(c, "judge", testsite.Game)
-	if e != nil || out["code"] != "code" {
-		t.Fatal(out, e)
+	out, err := Query(client, "judge", testsite.Game)
+	if err != nil || out["code"] != "code" {
+		t.Fatal(out, err)
 	}
-	for _, s := range []string{`{"success":false,"message":"private"}`, `{"success":true,"binary":true}`, "html", `{"success":true,"message":null}`} {
+	for _, s := range []string{
+		`{"success":false,"message":"private"}`,
+		`{"success":true,"binary":true}`,
+		"html",
+		`{"success":true,"message":null}`,
+	} {
 		data = s
-		if _, e := Query(c, "judge", testsite.Game); e == nil || strings.Contains(e.Error(), "private") {
-			t.Fatal(e)
+		if _, err := Query(client, "judge", testsite.Game); err == nil || strings.Contains(err.Error(), "private") {
+			t.Fatal(err)
 		}
 	}
 }
