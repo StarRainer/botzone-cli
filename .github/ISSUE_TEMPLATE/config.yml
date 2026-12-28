@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
-  - name: 安全问题与私下报告
-    url: https://github.com/StarRainer/botzone-cli/security/policy
-    about: 漏洞和凭据泄露风险请先阅读安全报告指南，勿公开细节。
+  - name: Report a security vulnerability privately
+    url: https://github.com/StarRainer/botzone-cli/security/advisories/new
+    about: Use the private reporting form for security concerns. Never include credentials.

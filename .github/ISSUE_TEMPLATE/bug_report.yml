@@ -1,50 +1,52 @@
-name: 缺陷报告
-description: 报告 CLI 命令、安装或 Botzone Skill 的异常
+name: Bug report
+description: Report a problem with a command, installation or the Botzone Skill
 body:
   - type: markdown
     attributes:
       value: |
-        这里的内容会公开。安全漏洞请按[安全报告指南](https://github.com/StarRainer/botzone-cli/security/policy)私下反馈。
-        不要粘贴密码、Cookie、密钥、确认码、私有源码、完整回执或未经脱敏的截图。
-        如果提交结果不明，请保留本机记录。不要为了复现而再次提交、执行 `--apply` 或启动 `localai play`。
+        This issue will be public. [Report security vulnerabilities privately](https://github.com/StarRainer/botzone-cli/security/advisories/new).
+
+        Leave out passwords, cookies, keys, confirmation codes, private source code, full operation records and unredacted screenshots.
+
+        If you're unsure whether a submission went through, keep your local records. Don't resubmit, use `--apply` or run `botzone localai play` to reproduce the problem.
 
   - type: input
     id: build
     attributes:
-      label: CLI 来源或版本
-      description: 填写版本、构建时的提交号或获取方式。无法确认时填“未知”。
-      placeholder: 从源码构建，提交号未知
+      label: CLI version or source
+      description: Give the version, build commit or how you obtained the CLI. Enter "unknown" if you're unsure.
+      placeholder: Built from source, commit unknown
     validations:
       required: true
 
   - type: input
     id: environment
     attributes:
-      label: 系统与使用方式
-      placeholder: Windows 11 x64、PowerShell 7，通过 Codex 的 Botzone Skill 调用
+      label: Operating system and how you ran the CLI
+      placeholder: Windows 11 x64, PowerShell 7, using the Botzone Skill in Codex
     validations:
       required: true
 
   - type: textarea
     id: steps
     attributes:
-      label: 发生问题时做了什么
-      description: 写下最短操作步骤或当时的请求。请用 BOT_ID、ACCOUNT_ID 和示例路径替换真实值。
-      placeholder: 运行 botzone matches list game Amazons 5
+      label: What did you do?
+      description: Give the shortest sequence of steps or your original request. Replace real IDs and paths with BOT_ID, ACCOUNT_ID and example paths.
+      placeholder: I ran botzone matches list game Amazons 5
     validations:
       required: true
 
   - type: textarea
     id: expected
     attributes:
-      label: 预期结果
+      label: What did you expect?
     validations:
       required: true
 
   - type: textarea
     id: actual
     attributes:
-      label: 实际结果
-      description: 简述差异。如有退出码、error_code、phase 或 status，请只摘录相关字段。
+      label: What happened?
+      description: Describe the difference. If available, include only the relevant exit code or fields such as error_code, phase and status.
     validations:
       required: true

@@ -1,30 +1,30 @@
-name: 功能建议
-description: 提出使用场景、命令改进或 Skill 需求
+name: Feature request
+description: Suggest a new use case, a command improvement or a Botzone Skill feature
 body:
   - type: markdown
     attributes:
       value: |
-        请用虚构的账号、Bot 和路径举例。不要上传凭据、私有源码或操作记录。
+        Use fictional accounts, Bots and paths in your examples. Leave out credentials, private source code and operation records.
 
   - type: textarea
     id: problem
     attributes:
-      label: 你想完成什么任务
-      description: 描述当前的操作步骤和遇到的限制。
-      placeholder: 我想核对某个 Bot 两个版本的最近对局，目前需要分别查询再手动匹配。
+      label: What are you trying to do?
+      description: Describe your current steps and where you get stuck.
+      placeholder: To compare recent matches for two versions of a Bot, I have to query each version separately and match up the results by hand.
     validations:
       required: true
 
   - type: textarea
     id: outcome
     attributes:
-      label: 什么结果能解决问题
-      description: 可以用一个命令、Skill 请求或期望的返回字段举例。
+      label: What outcome would solve the problem?
+      description: Give an example command, a request for the Skill or a field you'd like to see in the output.
     validations:
       required: true
 
   - type: textarea
     id: impact
     attributes:
-      label: 兼容性与操作影响
-      description: 如果会影响已有脚本、账号数据、源码可见性或天梯积分，请说明需要保留的行为。
+      label: Compatibility and impact
+      description: If this could affect existing scripts, account data, source visibility or ladder ratings, explain which behaviors need to stay the same.
