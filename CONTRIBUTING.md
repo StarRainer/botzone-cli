@@ -78,7 +78,21 @@ go build ./cmd/botzone
 
 ## 提交 Pull Request
 
-标题采用 `type(scope): summary`，范围可省略，例如 `fix(matches): preserve the replay ID`。按 [PR 模板](.github/pull_request_template.md) 填写 `Summary`、`Changes` 和 `Testing`。简要写出用户遇到的问题、受影响的命令和已完成的验证。未运行的检查也请说明原因。涉及兼容性时，注明参数、JSON 字段、退出码和本地记录的变化。
+标题采用 `type(scope): summary`，范围可省略，例如 `fix(matches): preserve the replay ID`。
+
+PR 正文可以用中文或英文。请保留 [PR 模板](.github/pull_request_template.md) 中的英文栏目名，在注释外填写。前三项必填，`Results` 选填。
+
+- **Summary** 为什么要改？说明要解决的问题，或实验想回答的问题。
+- **Changes** 改了哪里，怎么改的？写明具体的命令、代码包、文档、测试或仓库配置。涉及兼容性时，说明参数、JSON 字段、退出码、本地记录、操作预览或中断恢复流程的变化。
+- **Testing** 怎么验证的？写出测试环境、离线验证步骤和检查结果。做实验时说明测量指标和方法。未运行的检查请说明原因。
+- **Results**（选填）改动对代码行为、性能、文档或工作流程产生了什么影响？对比改动前后的实际情况。实验结果没有改善、出现退化或尚无定论，也请如实说明。
+
+以下示例展示了如何区分改动和结果，性能数据仅作示意。
+
+| 场景 | Changes | Results |
+| --- | --- | --- |
+| 性能实验 | 在回放解析器中复用缓冲区。 | 在同一台机器上解析同一批回放，改动前后各运行 10 次，耗时中位数从 120 ms 降至 90 ms。 |
+| 文档 | 在 README 的快速开始中补充 PowerShell 命令。 | 现在指南说明了如何在未配置 `PATH` 时用 `.\botzone.exe` 运行当前目录下的程序。 |
 
 请勿提交编译产物。发布包和本地构建应留在 Git 之外。可在仓库根目录用 Bash 运行 `bash .github/scripts/check-artifacts.sh`，检查 Git 跟踪的路径和工作区文件头。如果发现安全问题，请按[安全报告指南](.github/SECURITY.md)私下反馈。
 

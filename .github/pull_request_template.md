@@ -1,16 +1,22 @@
-<!-- Use a title such as "fix(matches): preserve the replay ID".
-     Replace these comments. Never include credentials, private sources or raw account data. -->
+<!-- 标题可写成 fix(matches): preserve the replay ID。
+     正文可用中文或英文。请保留前三个英文栏目名，在注释外填写。
+     请勿贴出密码、Cookie、密钥、私有源码或真实账号数据。 -->
 
 ## Summary
 
-<!-- What problem does this solve for the user? Link a related issue if helpful. -->
+<!-- 为什么要改？希望解决什么问题，或验证什么假设？有相关 Issue 时可附上链接。 -->
 
 ## Changes
 
-<!-- List the affected commands or Skill guides. Note changes to flags, JSON fields,
-     exit codes, saved data, preview requirements or recovery after an interrupted write. -->
+<!-- 改了哪些命令、代码、文档、测试或仓库配置？具体怎么改的？
+     如果现有用法或脚本需要调整，请说明。 -->
 
 ## Testing
 
-<!-- List offline commands, operating systems, results and any skipped checks.
-     Use synthetic data. Do not replay a live submission or start a real match for a PR. -->
+<!-- 怎么验证的？请写明测试环境、操作步骤和检查结果。未做的检查请说明原因。
+     请用模拟数据离线测试，不要为验证 PR 提交 Bot 或发起真实对局。 -->
+
+## Results
+
+<!-- 选填。改动对代码行为、性能、文档或工作流程产生了什么实际影响？
+     可以对比改动前后的数据或说明实验结论。没有补充时可删除本节。 -->
