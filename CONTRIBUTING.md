@@ -2,7 +2,7 @@
 
 ## 从源码构建
 
-构建需要 Git 和 [Go 1.25+](https://go.dev/dl/)。当前迁移分支是 `feat/skill-migration`。在终端中执行以下命令。
+构建需要 Git 和 [Go 1.27.5 或更高版本](https://go.dev/dl/)。当前迁移分支是 `feat/skill-migration`。在终端中执行以下命令。
 
 ```sh
 git clone --branch feat/skill-migration https://github.com/StarRainer/botzone-cli.git
@@ -111,6 +111,24 @@ go test -count=1 -shuffle=on ./...
 
 [离线检查工作流](.github/workflows/ci.yml) 在 Windows、Linux 和 macOS 上安装并启动 CLI，核对帮助、退出码与输出流，然后运行离线测试。Linux 另做模块、格式、静态检查和[跨包覆盖率汇总](.github/scripts/coverage.sh)，并用稳定版 Go 运行竞态检测。
 
-[PR 检查](.github/workflows/pr-check.yml)只读取标题和描述，不执行提交中的代码。[安全检查](.github/workflows/security.yml)使用稳定版 Go 和 `govulncheck` 扫描 Linux、Windows 和 macOS 的代码。它需要访问 Go 漏洞库，独立于离线测试运行。[Dependabot](.github/dependabot.yml) 每周分别检查 Go 模块和 GitHub Actions 版本。
+[PR 检查](.github/workflows/pr-check.yml)只读取标题和描述，不执行提交中的代码。[安全检查](.github/workflows/security.yml)使用稳定版 Go 和 `govulncheck` 扫描 Linux、Windows 和 macOS 的代码。它需要访问 Go 漏洞库，独立于离线测试运行。
 
 [原指南的 90 个示例](internal/cli/testdata/commands.jsonl) 用于检查 45 个平台操作的路由和参数。[Skill 示例测试](internal/cli/skill_examples_test.go) 另从内置指南读取命令，验证每个操作都有示例，支持回查的操作也有对应的 `--reconcile` 示例。[写操作测试](internal/cli/write_test.go) 会执行真实处理函数，使用本机模拟站点验证预览、提交中断和核实命令。
+
+## 维护 CI 工具
+
+[工具模块](tools/go.mod)和 [CLI](go.mod) 使用相同的 Go 版本，单独管理 `actionlint` 和 `govulncheck` 的依赖。升级项目的 Go 版本时，请同步更新两个 `go.mod` 文件。在仓库根目录执行以下命令。
+
+```sh
+go -C tools mod download
+go -C tools mod verify
+go -C tools mod tidy -diff
+go tool -modfile tools/go.mod actionlint
+go tool -modfile tools/go.mod govulncheck ./...
+```
+
+最后一条命令检查当前平台。CI 先编译可在运行器上执行的扫描器，再用它检查三个目标平台。
+
+[Dependabot](.github/dependabot.yml) 每周一分别检查根模块、`/tools` 和 GitHub Actions。各自的常规次版本和补丁更新分别打包成 PR，工具升级不会混入 CLI 依赖更新。
+
+手动升级时，先用 `go -C tools list tool` 找到工具的包路径，再运行 `go -C tools get -tool 工具包路径@版本` 和 `go -C tools mod tidy`。检查 `tools/go.mod` 和 `tools/go.sum` 的差异，并重新运行上面的检查。

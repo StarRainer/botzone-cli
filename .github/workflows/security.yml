@@ -32,10 +32,18 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
 
-      - name: Prepare the scanner and project dependencies
+      - name: Build the scanner for the runner
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          go -C tools mod download
+          go -C tools mod verify
+          go -C tools build -mod=readonly -o "$RUNNER_TEMP/govulncheck" golang.org/x/vuln/cmd/govulncheck
+
+      - name: Prepare project dependencies
+        run: |
           go mod download
           go mod verify
 
@@ -47,7 +55,7 @@ jobs:
           status=0
           for target in linux/amd64 windows/amd64 darwin/arm64; do
             echo "::group::govulncheck $target"
-            GOOS="${target%/*}" GOARCH="${target#*/}" govulncheck ./... || status=1
+            GOOS="${target%/*}" GOARCH="${target#*/}" "$RUNNER_TEMP/govulncheck" ./... || status=1
             echo "::endgroup::"
           done
           exit "$status"
